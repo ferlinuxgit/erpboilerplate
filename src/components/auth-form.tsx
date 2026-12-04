@@ -383,6 +383,11 @@ export function AuthForm({ captchaSiteKey = null, mode, nextPath = null, notice 
             <Button aria-busy={isSubmitting || undefined} className="w-full" disabled={isSubmitting} type="submit">
               {isSubmitting ? content.pending : content.cta}
             </Button>
+            {mode === "sign-up" ? (
+              <p className="text-xs leading-5 text-muted-foreground" data-testid="register-legal">
+                Al crear la cuenta aceptas los <Link className="text-link underline underline-offset-2" href="/legal/terminos">términos del servicio</Link> y el <Link className="text-link underline underline-offset-2" href="/legal/encargo-tratamiento">encargo del tratamiento</Link>, y confirmas que has leído la <Link className="text-link underline underline-offset-2" href="/legal/privacidad">política de privacidad</Link>.
+              </p>
+            ) : null}
             <Link className="block py-2 text-center text-sm font-bold text-link underline-offset-2 hover:underline" href={switchHref}>
               {content.switchLabel}
             </Link>

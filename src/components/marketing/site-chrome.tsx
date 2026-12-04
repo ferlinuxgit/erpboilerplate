@@ -25,6 +25,14 @@ const SECTION_LINKS = [
   { href: "/#preguntas", label: "Preguntas" },
 ];
 
+const LEGAL_LINKS = [
+  { href: "/legal/aviso-legal", label: "Aviso legal" },
+  { href: "/legal/terminos", label: "Términos" },
+  { href: "/legal/privacidad", label: "Privacidad" },
+  { href: "/legal/encargo-tratamiento", label: "Encargo del tratamiento" },
+  { href: "/legal/cookies", label: "Cookies" },
+];
+
 /** Barra superior de las páginas públicas (en móvil, los enlaces van en un menú plegable). */
 export function SiteHeader() {
   return (
@@ -64,7 +72,16 @@ export function SiteFooter() {
         <FooterColumn title="Precios" links={[{ href: "/precios", label: "Planes y precios" }, { href: "/precios#calculadora", label: "Calcula tu precio" }, { href: "/precios#a-medida", label: "Plan a medida" }, { href: "/precios#preguntas-precios", label: "Dudas sobre precios" }]} />
         <FooterColumn title="Cuenta" links={[{ href: "/auth/register", label: "Crear cuenta" }, { href: "/auth/login", label: "Iniciar sesión" }, { href: "/asesor/acceso", label: "Portal del asesor" }, { href: "/design-system", label: "Design system" }]} />
       </div>
-      <p className="border-t border-window-shadow px-4 py-3 text-center font-mono text-xs text-window-muted">© {new Date().getFullYear()} {BRAND_NAME}. Precios sin IVA.</p>
+      <div className="flex flex-col items-center gap-2 border-t border-window-shadow px-4 py-3 sm:flex-row sm:justify-between">
+        <p className="font-mono text-xs text-window-muted">© {new Date().getFullYear()} {BRAND_NAME}. Precios sin IVA.</p>
+        <nav aria-label="Legal">
+          <ul className="flex flex-wrap justify-center gap-x-3">
+            {LEGAL_LINKS.map((link) => (
+              <li key={link.href}><Link className="inline-flex min-h-8 items-center text-xs text-link underline-offset-2 hover:underline" href={link.href}>{link.label}</Link></li>
+            ))}
+          </ul>
+        </nav>
+      </div>
     </footer>
   );
 }

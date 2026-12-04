@@ -27,3 +27,17 @@ test("precios: planes, calculadora por tipo de negocio y comparativa", async ({ 
   await expect(page.getByTestId("calculator-total")).toContainText(/\+25\s€/);
   await expect(page.getByRole("table", { name: /plan base o en un módulo/ })).toBeVisible();
 });
+
+test("páginas legales enlazadas desde el pie y desde el alta", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Legal" }).getByRole("link", { name: "Privacidad" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Política de privacidad" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Textos legales" }).getByRole("link", { name: "Términos del servicio" }).click();
+  await expect(page.getByTestId("legal-document")).toContainText("Cancelación y reembolsos");
+  for (const slug of ["aviso-legal", "encargo-tratamiento", "cookies"]) {
+    expect((await page.goto(`/legal/${slug}`))?.status()).toBe(200);
+  }
+  expect((await page.goto("/legal/no-existe"))?.status()).toBe(404);
+  await page.goto("/auth/register");
+  await expect(page.getByTestId("register-legal").getByRole("link", { name: "términos del servicio" })).toHaveAttribute("href", "/legal/terminos");
+});
