@@ -10,10 +10,12 @@ import { MODULE_IDS, type ModuleId } from "@/modules/registry";
  *   contratados.
  * - Prueba terminada, suscripción cancelada o impagada pasada la gracia → solo lectura: se puede
  *   consultar y exportar (los libros son del cliente) pero no crear ni modificar.
+ * - Plan personalizado con cobro manual (transferencia) → sus módulos hasta la fecha pagada; vencido,
+ *   solo lectura. Con cobro por Stripe se comporta como cualquier suscripción.
  * - Suspendido por la plataforma → nada.
  */
 
-export type BillingState = "disabled" | "exempt" | "trial" | "active" | "grace" | "past_due" | "trial_expired" | "canceled" | "suspended" | "closing";
+export type BillingState = "disabled" | "exempt" | "trial" | "active" | "grace" | "past_due" | "trial_expired" | "canceled" | "suspended" | "closing" | "custom";
 
 export type BillingAccessInput = {
   /** El cobro está activo en esta instalación (Stripe configurado). */
@@ -25,6 +27,8 @@ export type BillingAccessInput = {
   /** Baja solicitada: solo lectura durante el periodo de gracia (se puede anular). */
   deletionRequestedAt?: Date | null;
   subscription: { status: string; addons: readonly string[]; pastDueSince: Date | null; currentPeriodEndsAt: Date | null } | null;
+  /** Plan personalizado del espacio (si lo tiene). */
+  customPlan?: { billing: string; modules: readonly string[]; paidUntil: Date | null } | null;
 };
 
 export type BillingAccess = {
@@ -67,6 +71,16 @@ export function computeBillingAccess(input: BillingAccessInput, now = new Date()
   if (!input.enforced) return access("disabled", ALL_MODULES, { trialEndsAt });
   if (input.billingExempt) return access("exempt", ALL_MODULES, { trialEndsAt });
 
+  // Plan personalizado cobrado a mano: vale hasta la fecha pagada.
+  const custom = input.customPlan;
+  let customExpired: Date | null = null;
+  if (custom?.billing === "manual") {
+    if (custom.paidUntil && custom.paidUntil > now) {
+      return access("custom", new Set(custom.modules.filter(isPaidModule)), { trialEndsAt, message: null });
+    }
+    customExpired = custom.paidUntil ?? now;
+  }
+
   const subscription = input.subscription;
   const status = subscription?.status.toUpperCase() ?? null;
   const paidModules: ReadonlySet<ModuleId> = new Set((subscription?.addons ?? []).filter(isPaidModule));
@@ -82,6 +96,13 @@ export function computeBillingAccess(input: BillingAccessInput, now = new Date()
 
   // Sin suscripción que pague (o a medio contratar): vale la prueba mientras dure.
   if (trialEndsAt && trialEndsAt > now) return access("trial", ALL_MODULES, { trialEndsAt });
+  if (customExpired) {
+    return access("canceled", NO_MODULES, {
+      readOnly: true,
+      trialEndsAt,
+      message: `Tu plan personalizado está pendiente de pago desde el ${customExpired.toLocaleDateString("es-ES")}: puedes consultar y exportar, pero no crear ni modificar. Escríbenos para renovarlo.`,
+    });
+  }
   const canceled = Boolean(status && ENDED.has(status));
   return access(canceled ? "canceled" : "trial_expired", NO_MODULES, {
     readOnly: true,

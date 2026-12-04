@@ -7,6 +7,7 @@ import { handleRouteError, invalidJsonResponse, jsonError, readJsonBody } from "
 import { requirePermission } from "@/lib/rbac-server";
 import { MODULES } from "@/modules/registry";
 import { recordAudit } from "@/server/audit";
+import { getCustomPlan } from "@/server/billing/custom-plan";
 import { parseRequestedModules } from "@/server/billing/requests";
 import { cancelModulesSubscription, createModulesSubscription, isCombinedMonthlySubscription, updateSubscriptionModules } from "@/server/billing/stripe";
 import { setCompanyModule } from "@/server/modules/service";
@@ -24,6 +25,7 @@ export async function POST(request: Request) {
     const { ctx, user } = await requirePermission("billing.write");
     const payload = await readJsonBody(request);
     if (!payload) return invalidJsonResponse();
+    if (await getCustomPlan(ctx.tenant.id)) return jsonError(409, "Tienes un plan personalizado: los módulos van incluidos en él. Para cambiarlo, escríbenos.");
     const modules = parseRequestedModules(payload);
     const [current] = await db
       .select({

@@ -104,6 +104,18 @@ export function modulePriceCode(moduleId: ModuleId) {
   return `module:${moduleId}`;
 }
 
+/** Código del precio de Stripe del plan personalizado de un espacio. */
+export function customPlanPriceCode(tenantId: string) {
+  return `custom:${tenantId}`;
+}
+
+export type CustomPlanInterval = "month" | "year";
+
+/** Equivalente mensual de un plan personalizado (para sumar ingresos recurrentes). */
+export function customPlanMonthlyCents(plan: { amountCents: number; interval: string }) {
+  return plan.interval === "year" ? Math.round(plan.amountCents / 12) : plan.amountCents;
+}
+
 export function isPaidModule(value: string): value is ModuleId {
   return (MODULE_IDS as readonly string[]).includes(value);
 }

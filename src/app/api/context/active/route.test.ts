@@ -62,7 +62,7 @@ describe("/api/context/active", () => {
 
     expect(payload.active).toEqual({ tenantId: "tenant-a", companyId: "company-a", fiscalYearId: "fy-a" });
     expect(payload.availableTenants).toHaveLength(2);
-    expect(payload.user).toEqual({ name: "Ana", email: "ana@example.com", role: "OWNER" });
+    expect(payload.user).toEqual({ name: "Ana", email: "ana@example.com", role: "OWNER", platformAdmin: false });
     expect(payload.availableFiscalYearsByCompany).toHaveProperty("company-a");
   });
 

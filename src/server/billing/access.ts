@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { cache } from "react";
 
-import { company, subscription, tenant } from "@/db/schema";
+import { company, customPlan, subscription, tenant } from "@/db/schema";
 import { computeBillingAccess, type BillingAccess } from "@/lib/billing/access";
 import { db } from "@/lib/db";
 
@@ -17,9 +17,10 @@ export function billingEnforced() {
 }
 
 async function loadTenantBillingAccess(tenantId: string): Promise<BillingAccess> {
-  const [[row], [sub]] = await Promise.all([
+  const [[row], [sub], [custom]] = await Promise.all([
     db.select({ trialEndsAt: tenant.trialEndsAt, billingExempt: tenant.billingExempt, suspendedAt: tenant.suspendedAt, suspendedReason: tenant.suspendedReason, deletionRequestedAt: tenant.deletionRequestedAt }).from(tenant).where(eq(tenant.id, tenantId)).limit(1),
     db.select({ status: subscription.status, addons: subscription.addons, pastDueSince: subscription.pastDueSince, currentPeriodEndsAt: subscription.currentPeriodEndsAt }).from(subscription).where(eq(subscription.tenantId, tenantId)).limit(1),
+    db.select({ billing: customPlan.billing, modules: customPlan.modules, paidUntil: customPlan.paidUntil }).from(customPlan).where(eq(customPlan.tenantId, tenantId)).limit(1),
   ]);
   return computeBillingAccess({
     enforced: billingEnforced(),
@@ -29,6 +30,7 @@ async function loadTenantBillingAccess(tenantId: string): Promise<BillingAccess>
     suspendedReason: row?.suspendedReason ?? null,
     deletionRequestedAt: row?.deletionRequestedAt ?? null,
     subscription: sub ?? null,
+    customPlan: custom ?? null,
   });
 }
 

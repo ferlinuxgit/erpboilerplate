@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import type Stripe from "stripe";
 
-import { billingPrice, ocrCreditLedger, processedStripeEvent, subscription, tenant } from "@/db/schema";
+import { billingPrice, customPlan, ocrCreditLedger, processedStripeEvent, subscription, tenant } from "@/db/schema";
 import { isPaidModule } from "@/lib/billing/catalog";
 import { db, type DbClient } from "@/lib/db";
 import { logger } from "@/lib/logger";
@@ -36,14 +36,23 @@ function metadataValue(metadata: Stripe.Metadata | null | undefined, key: string
   return value ? value : null;
 }
 
+async function priceCodeOf(client: DbClient, item: Stripe.SubscriptionItem) {
+  const code = metadataValue(item.price.metadata, "code");
+  if (code) return code;
+  const [row] = await client.select({ code: billingPrice.code }).from(billingPrice).where(eq(billingPrice.stripePriceId, item.price.id)).limit(1);
+  return row?.code ?? null;
+}
+
+/** Línea del plan personalizado (precio `custom:<tenantId>`), si la suscripción la lleva. */
+async function customPlanItemOf(client: DbClient, items: readonly Stripe.SubscriptionItem[]) {
+  for (const item of items) if ((await priceCodeOf(client, item))?.startsWith("custom:")) return item;
+  return null;
+}
+
 async function moduleIdsOf(client: DbClient, items: readonly Stripe.SubscriptionItem[]) {
   const modules: string[] = [];
   for (const item of items) {
-    let code = metadataValue(item.price.metadata, "code");
-    if (!code) {
-      const [row] = await client.select({ code: billingPrice.code }).from(billingPrice).where(eq(billingPrice.stripePriceId, item.price.id)).limit(1);
-      code = row?.code ?? null;
-    }
+    const code = await priceCodeOf(client, item);
     const moduleId = code?.startsWith("module:") ? code.slice("module:".length) : null;
     if (moduleId && isPaidModule(moduleId)) modules.push(moduleId);
   }
@@ -74,12 +83,24 @@ async function syncSubscription(client: DbClient, stripeSubscription: Stripe.Sub
   }
 
   const items = stripeSubscription.items?.data ?? [];
-  const itemModules = await moduleIdsOf(client, items);
-  // Con suscripción de módulos aparte, los módulos salen de ella (el plan no lleva líneas de módulo).
-  const addons = stored?.stripeModulesSubscriptionId && itemModules.length === 0 ? stored.addons : itemModules;
+  const customItem = await customPlanItemOf(client, items);
+  let addons: string[];
+  if (customItem) {
+    // Plan personalizado: los módulos incluidos son los del plan pactado.
+    const [plan] = await client.select({ modules: customPlan.modules }).from(customPlan).where(eq(customPlan.tenantId, tenantId)).limit(1);
+    addons = [...new Set((plan?.modules ?? []).filter(isPaidModule))].sort();
+    await client
+      .update(customPlan)
+      .set(deleted ? { appliedAmountCents: null, appliedInterval: null } : { appliedAmountCents: customItem.price.unit_amount ?? null, appliedInterval: customItem.price.recurring?.interval ?? null })
+      .where(eq(customPlan.tenantId, tenantId));
+  } else {
+    const itemModules = await moduleIdsOf(client, items);
+    // Con suscripción de módulos aparte, los módulos salen de ella (el plan no lleva líneas de módulo).
+    addons = stored?.stripeModulesSubscriptionId && itemModules.length === 0 ? stored.addons : itemModules;
+  }
   const periodEnd = items[0]?.current_period_end;
   const values = {
-    plan: LIVE_STATUSES.has(status) ? "base" : "free",
+    plan: LIVE_STATUSES.has(status) ? (customItem ? "custom" : "base") : "free",
     status,
     addons,
     stripeCustomerId: customerId,
@@ -99,7 +120,7 @@ async function syncSubscription(client: DbClient, stripeSubscription: Stripe.Sub
 
   // Módulos elegidos al contratar: en cuanto el plan está activo se crea su suscripción mensual.
   const requested = (metadataValue(stripeSubscription.metadata, "modules") ?? "").split(",").filter(isPaidModule);
-  if (requested.length && customerId && (status === "ACTIVE" || status === "TRIALING") && !stored?.stripeModulesSubscriptionId && deps.createModulesSubscription) {
+  if (requested.length && !customItem && customerId && (status === "ACTIVE" || status === "TRIALING") && !stored?.stripeModulesSubscriptionId && deps.createModulesSubscription) {
     await deps.createModulesSubscription({ tenantId, customerId, planSubscriptionId: stripeSubscription.id, modules: requested, idempotencyKey: `modules-from-plan-${stripeSubscription.id}` });
   }
   return "processed";
@@ -116,7 +137,9 @@ async function syncModulesSubscription(client: DbClient, stripeSubscription: Str
   const ended = status === "CANCELED" || status === "INCOMPLETE_EXPIRED";
   // El final de una suscripción de módulos antigua no pisa la actual.
   if (stored.stripeModulesSubscriptionId && stored.stripeModulesSubscriptionId !== stripeSubscription.id && ended) return "ignored";
-  const addons = LIVE_STATUSES.has(status) ? await moduleIdsOf(client, stripeSubscription.items?.data ?? []) : [];
+  // Con plan personalizado los módulos van incluidos: la suscripción de módulos (que se cancela al
+  // pasar a él) no los toca.
+  const addons = stored.plan === "custom" ? stored.addons : LIVE_STATUSES.has(status) ? await moduleIdsOf(client, stripeSubscription.items?.data ?? []) : [];
   await client
     .update(subscription)
     .set({

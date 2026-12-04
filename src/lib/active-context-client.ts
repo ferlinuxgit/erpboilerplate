@@ -44,6 +44,7 @@ export type ActiveContextPayload = {
     name: string;
     email: string;
     role: string;
+    platformAdmin?: boolean;
   };
 };
 

@@ -1916,6 +1916,38 @@ export const subscription = pgTable(
 );
 
 /**
+ * Plan personalizado de un espacio, pactado con la plataforma: un precio cerrado (al mes o al año)
+ * que incluye el plan base y los módulos elegidos. Sustituye al plan base y a los módulos sueltos.
+ * - billing «stripe»: se cobra con una suscripción de Stripe con un precio propio del espacio
+ *   (código `custom:<tenantId>`); los módulos de la suscripción salen de aquí.
+ * - billing «manual»: se cobra fuera (transferencia); la cuenta está activa hasta `paidUntil`, que
+ *   la plataforma alarga al registrar cada pago.
+ */
+export const customPlan = pgTable("custom_plan", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  tenantId: text("tenantId").notNull().references(() => tenant.id, { onDelete: "cascade" }).unique(),
+  name: text("name").notNull(),
+  /** Importe por periodo, en céntimos, IVA no incluido. */
+  amountCents: integer("amountCents").notNull(),
+  /** month | year */
+  interval: text("interval").notNull(),
+  /** Módulos opcionales incluidos (ids de `src/modules/registry.ts`). */
+  modules: jsonb("modules").$type<string[]>().notNull().default([]),
+  /** stripe | manual */
+  billing: text("billing").notNull(),
+  /** Cobro manual: activo hasta esta fecha. */
+  paidUntil: timestamp("paidUntil", { withTimezone: true, mode: "date" }),
+  /** Nota interna de la plataforma (no la ve el cliente). */
+  internalNotes: text("internalNotes"),
+  /** Importe y periodo del precio de Stripe que lleva ahora su suscripción (lo apunta el webhook). */
+  appliedAmountCents: integer("appliedAmountCents"),
+  appliedInterval: text("appliedInterval"),
+  createdByUserId: text("createdByUserId"),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+});
+
+/**
  * Productos y precios de Stripe creados por la aplicación a partir del catálogo en código
  * (`src/lib/billing/catalog.ts`): un precio por concepto e importe. Si cambia el importe se crea
  * otro precio; las suscripciones antiguas conservan el suyo hasta que se cambien.

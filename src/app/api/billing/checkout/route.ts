@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { handleRouteError, invalidJsonResponse, jsonError, readJsonBody } from "@/lib/http";
 import { requirePermission } from "@/lib/rbac-server";
 import { recordAudit } from "@/server/audit";
+import { getCustomPlan } from "@/server/billing/custom-plan";
 import { billingReturnUrl, parseRequestedModules } from "@/server/billing/requests";
 import { createSubscriptionCheckout, ensureStripeCustomer } from "@/server/billing/stripe";
 
@@ -15,6 +16,7 @@ export async function POST(request: Request) {
     const { ctx, user } = await requirePermission("billing.write");
     const payload = await readJsonBody(request);
     if (!payload) return invalidJsonResponse();
+    if (await getCustomPlan(ctx.tenant.id)) return jsonError(409, "Tienes un plan personalizado: los módulos van incluidos en él. Para cambiarlo, escríbenos.");
     const modules = parseRequestedModules(payload);
     const [current] = await db.select({ status: subscription.status, stripeSubscriptionId: subscription.stripeSubscriptionId }).from(subscription).where(eq(subscription.tenantId, ctx.tenant.id)).limit(1);
     if (current?.stripeSubscriptionId && ["ACTIVE", "TRIALING", "PAST_DUE"].includes(current.status)) {

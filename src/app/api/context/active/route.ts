@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { ACTIVE_COMPANY_COOKIE, ACTIVE_FISCAL_YEAR_COOKIE, activeContextCookieOptions, writeActiveTenant } from "@/lib/active-context";
 import { requireContext } from "@/lib/current-context";
-import { company, companySettings, fiscalYear } from "@/db/schema";
+import { company, companySettings, fiscalYear, user } from "@/db/schema";
 import { parseBusinessType } from "@/lib/company-readiness";
 import { db } from "@/lib/db";
 import { handleRouteError, invalidJsonResponse, jsonError, readJsonBody } from "@/lib/http";
@@ -29,7 +29,7 @@ const payloadSchema = z
 export async function GET() {
   try {
     const ctx = await requireContext();
-    const [allFiscalYears, availableTenants, [settings], modules, billing] = await Promise.all([
+    const [allFiscalYears, availableTenants, [settings], modules, billing, [account]] = await Promise.all([
       db
         .select({ id: fiscalYear.id, code: fiscalYear.code, companyId: fiscalYear.companyId })
         .from(fiscalYear)
@@ -39,6 +39,7 @@ export async function GET() {
       db.select({ businessType: companySettings.businessType, siiEnabled: companySettings.siiEnabled }).from(companySettings).where(eq(companySettings.companyId, ctx.company.id)).limit(1),
       getEnabledModules(ctx.company.id),
       getTenantBillingAccess(ctx.tenant.id),
+      db.select({ platformAdmin: user.platformAdmin }).from(user).where(eq(user.id, ctx.user.id)).limit(1),
     ]);
     return NextResponse.json({
       active: {
@@ -68,6 +69,8 @@ export async function GET() {
         name: ctx.user.name,
         email: ctx.user.email,
         role: ctx.membership.role,
+        // Administrador de la plataforma: el menú enlaza el panel /plataforma.
+        platformAdmin: Boolean(account?.platformAdmin),
       },
     });
   } catch (error) {

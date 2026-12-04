@@ -30,7 +30,11 @@ const STATE_LABEL: Record<string, { title: string; tone: "info" | "success" | "w
   trial_expired: { title: "Prueba terminada: solo lectura", tone: "danger" },
   canceled: { title: "Suscripción terminada: solo lectura", tone: "danger" },
   suspended: { title: "Cuenta suspendida", tone: "danger" },
+  custom: { title: "Plan personalizado activo", tone: "success" },
+  closing: { title: "Baja solicitada: solo lectura", tone: "warning" },
 };
+
+const INTERVAL_LABEL = { month: "mes", year: "año" } as const;
 
 const KIND_LABEL: Record<string, string> = { TRIAL: "Bienvenida", PURCHASE: "Compra", USAGE: "Lectura", ADJUSTMENT: "Ajuste", REFUND: "Devolución" };
 
@@ -89,6 +93,15 @@ export function BillingDashboard({ canManage, overview }: { canManage: boolean; 
     const { url } = await postForUrl("/api/billing/credits", { packCode });
     if (url) window.location.href = url;
   });
+  const contractCustom = () => run("custom", async () => {
+    const { url } = await postForUrl("/api/billing/custom-plan", {});
+    if (url) {
+      window.location.href = url;
+      return;
+    }
+    toast.success("Listo: tu suscripción ya está en tu plan personalizado. La diferencia se prorratea en la próxima factura.");
+    window.location.reload();
+  });
   const openPortal = () => run("portal", async () => {
     const { url } = await postForUrl("/api/billing/portal", {});
     if (url) window.location.href = url;
@@ -100,6 +113,8 @@ export function BillingDashboard({ canManage, overview }: { canManage: boolean; 
         {overview.access.message ?? (
           overview.access.state === "trial" && overview.access.trialEndsAt
             ? `Puedes usar todos los módulos hasta el ${formatDate(overview.access.trialEndsAt)}. Elige abajo tu plan para seguir después sin interrupciones.`
+            : overview.access.state === "custom" && overview.customPlan?.paidUntil
+              ? `Pagado hasta el ${formatDate(overview.customPlan.paidUntil)}.`
             : overview.access.state === "active" && overview.subscription?.currentPeriodEndsAt
               ? `${overview.subscription.cancelAtPeriodEnd ? "Se cancela" : "Se renueva"} el ${formatDate(overview.subscription.currentPeriodEndsAt)}.`
               : overview.access.state === "disabled"
@@ -114,7 +129,47 @@ export function BillingDashboard({ canManage, overview }: { canManage: boolean; 
         </InlineAlert>
       ) : null}
 
-      <PageSection title="Tu plan" description="IVA no incluido. El plan base se paga por años; los módulos, mes a mes y sin permanencia.">
+      {overview.customPlan ? (
+        <PageSection title="Tu plan personalizado" description="Precio pactado contigo. Incluye todo el plan base y los módulos indicados. IVA no incluido.">
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,0.45fr)]" data-testid="billing-custom-plan">
+            <div className="rounded-surface border-2 border-primary bg-card p-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-mono text-sm font-bold">{overview.customPlan.name}</h3>
+                <p className="font-mono text-lg font-bold">{formatEuros(overview.customPlan.amountCents)}<span className="text-xs font-normal text-muted-foreground"> /{INTERVAL_LABEL[overview.customPlan.interval]}</span></p>
+              </div>
+              <ul className="mt-2 grid gap-1 text-xs sm:grid-cols-2">
+                <li className="flex items-start gap-1.5"><Check aria-hidden="true" className="mt-0.5 shrink-0 text-success-text" />Todo el plan base ({overview.base.name})</li>
+                {overview.customPlan.modules.map((name) => (
+                  <li className="flex items-start gap-1.5" key={name}><Check aria-hidden="true" className="mt-0.5 shrink-0 text-success-text" />{name}</li>
+                ))}
+              </ul>
+            </div>
+            <aside aria-label="Pago del plan" className="h-fit space-y-2 border-l-4 border-l-primary bg-window-panel p-3">
+              {overview.customPlan.billing === "manual" ? (
+                <p className="text-sm">Se paga por transferencia. {overview.customPlan.paidUntil ? `Pagado hasta el ${formatDate(overview.customPlan.paidUntil)}.` : "Pendiente del primer pago."} Para cualquier cambio, escríbenos.</p>
+              ) : overview.customPlan.status === "applied" ? (
+                <p className="text-sm">Tu suscripción ya cobra este plan. Cambia la tarjeta o descarga facturas abajo.</p>
+              ) : (
+                <>
+                  <p className="text-sm">
+                    {overview.customPlan.status === "not_subscribed"
+                      ? "Contrátalo con tarjeta: se cobra cada " + INTERVAL_LABEL[overview.customPlan.interval] + "."
+                      : "Tu suscripción actual todavía no cobra este plan. Al cambiar, se abona lo que no hayas usado del anterior."}
+                  </p>
+                  <Button className="w-full" data-testid="billing-custom-contract" disabled={!canPay || busy !== null} onClick={() => void contractCustom()} type="button">
+                    <Lightning aria-hidden="true" />
+                    {busy === "custom" ? "Un momento…" : overview.customPlan.status === "not_subscribed" ? `Contratar por ${formatEuros(overview.customPlan.amountCents)}/${INTERVAL_LABEL[overview.customPlan.interval]}` : "Cambiar a mi plan personalizado"}
+                  </Button>
+                  {!overview.stripeConfigured ? <p className="text-xs text-muted-foreground">El pago se activará cuando el servidor tenga Stripe configurado.</p> : null}
+                  {!canManage ? <p className="text-xs text-muted-foreground">Solo el propietario del espacio puede contratar.</p> : null}
+                </>
+              )}
+            </aside>
+          </div>
+        </PageSection>
+      ) : null}
+
+      {overview.customPlan ? null : <PageSection title="Tu plan" description="IVA no incluido. El plan base se paga por años; los módulos, mes a mes y sin permanencia.">
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,0.45fr)]">
           <div className="space-y-3">
             <div className="rounded-surface border-2 border-primary bg-card p-3">
@@ -180,7 +235,7 @@ export function BillingDashboard({ canManage, overview }: { canManage: boolean; 
             {!canManage ? <p className="text-xs text-muted-foreground">Solo el propietario del espacio puede contratar.</p> : null}
           </aside>
         </div>
-      </PageSection>
+      </PageSection>}
 
       <PageSection title="Lectura de facturas con IA" description="Cada lectura gasta créditos según su tamaño: una factura normal (1-3 páginas) gasta 1 crédito; un PDF largo, algo más.">
         <div className="grid gap-3 md:grid-cols-[minmax(12rem,0.4fr)_minmax(0,1fr)]">

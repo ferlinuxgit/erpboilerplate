@@ -2,7 +2,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import Stripe from "stripe";
 
 import { billingPrice, subscription } from "@/db/schema";
-import { BASE_PLAN, BILLING_CURRENCY, MODULE_MONTHLY_CENTS, OCR_PACKS, modulePriceCode, type OcrPack } from "@/lib/billing/catalog";
+import { BASE_PLAN, BILLING_CURRENCY, MODULE_MONTHLY_CENTS, OCR_PACKS, customPlanPriceCode, modulePriceCode, type CustomPlanInterval, type OcrPack } from "@/lib/billing/catalog";
 import { db } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { getModule, type ModuleId } from "@/modules/registry";
@@ -115,6 +115,48 @@ export async function createSubscriptionCheckout(input: { tenantId: string; cust
     payment_method_collection: "always",
     ...taxCheckout,
   });
+}
+
+export function customPlanPriceSpec(input: { tenantId: string; tenantName: string; name: string; amountCents: number; interval: CustomPlanInterval }): PriceSpec {
+  return { code: customPlanPriceCode(input.tenantId), name: `Plan personalizado · ${input.tenantName}`, description: input.name, amountCents: input.amountCents, interval: input.interval };
+}
+
+/** Alta del plan personalizado (una sola suscripción con su precio propio, sin módulos sueltos). */
+export async function createCustomPlanCheckout(input: { tenantId: string; customerId: string; spec: PriceSpec; returnUrl: string }) {
+  const client = requireStripe();
+  const price = await ensureStripePrice(input.spec);
+  return client.checkout.sessions.create({
+    mode: "subscription",
+    customer: input.customerId,
+    line_items: [{ price, quantity: 1 }],
+    success_url: `${input.returnUrl}?checkout=ok&session={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${input.returnUrl}?checkout=cancel`,
+    client_reference_id: input.tenantId,
+    metadata: { tenantId: input.tenantId, kind: "subscription" },
+    subscription_data: { metadata: { tenantId: input.tenantId, kind: "plan", custom: "1" } },
+    payment_method_collection: "always",
+    ...taxCheckout,
+  });
+}
+
+/**
+ * Pasa una suscripción en curso al plan personalizado: sus líneas se sustituyen por el precio del
+ * plan (prorrateado: se abona lo no usado del plan anterior) y se cancela la suscripción de módulos
+ * sueltos, que ya van incluidos.
+ */
+export async function switchSubscriptionToCustomPlan(input: { stripeSubscriptionId: string; stripeModulesSubscriptionId: string | null; spec: PriceSpec }) {
+  const client = requireStripe();
+  const price = await ensureStripePrice(input.spec);
+  const current = await client.subscriptions.retrieve(input.stripeSubscriptionId);
+  const items: Stripe.SubscriptionUpdateParams.Item[] = current.items.data.map((item) => ({ id: item.id, deleted: true }));
+  items.push({ price, quantity: 1 });
+  const updated = await client.subscriptions.update(input.stripeSubscriptionId, {
+    items,
+    proration_behavior: "create_prorations",
+    metadata: { ...current.metadata, kind: "plan", custom: "1", modules: "" },
+  });
+  if (input.stripeModulesSubscriptionId) await cancelModulesSubscription(input.stripeModulesSubscriptionId);
+  return updated;
 }
 
 /** Suscripción antigua con el plan y los módulos juntos, cobrados al mes. */

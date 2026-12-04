@@ -4,9 +4,9 @@ import { z } from "zod";
 import { handleRouteError, invalidJsonResponse, jsonError, readJsonBody } from "@/lib/http";
 import { applyPlatformUserAction, requirePlatformAdmin } from "@/server/platform/service";
 
-const actionSchema = z.object({ action: z.enum(["disable", "enable", "revokeSessions"]) });
+const actionSchema = z.object({ action: z.enum(["disable", "enable", "revokeSessions", "makeAdmin", "removeAdmin", "verifyEmail", "resetTwoFactor"]) });
 
-/** Bloquear, desbloquear o cerrar todas las sesiones de un usuario. */
+/** Soporte sobre un usuario: bloquear, desbloquear, cerrar sesiones, dar o quitar acceso al panel de plataforma, verificar el email o quitar la verificación en dos pasos. */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const admin = await requirePlatformAdmin();

@@ -1,6 +1,6 @@
 "use client";
 
-import { Keyboard, SignOut } from "@phosphor-icons/react";
+import { Keyboard, ShieldStar, SignOut } from "@phosphor-icons/react";
 
 import { clearPosOfflineData } from "@/lib/pos-offline-cache";
 import Link from "next/link";
@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { openKeyboardHelp } from "@/components/layout/keyboard-shortcuts";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { invalidateActiveContext, loadActiveContext, type ActiveContextPayload } from "@/lib/active-context-client";
 import { authClient } from "@/lib/auth-client";
 import { roleLabels, statusLabel } from "@/lib/status-labels";
@@ -71,6 +71,18 @@ export function SessionPanel({ className, onNavigate }: { className?: string; on
           {user ? statusLabel(roleLabels, user.role) : "Cargando…"}
         </span>
       </Link>
+      {user?.platformAdmin ? (
+        <Link
+          aria-label="Panel de plataforma"
+          className={buttonVariants({ size: "icon-sm", variant: "ghost" })}
+          data-testid="platform-link"
+          href="/plataforma"
+          onClick={() => onNavigate?.()}
+          title="Panel de plataforma (clientes, usuarios y suscripciones)"
+        >
+          <ShieldStar aria-hidden="true" />
+        </Link>
+      ) : null}
       <Button
         aria-keyshortcuts="F1"
         aria-label="Atajos de teclado (F1)"

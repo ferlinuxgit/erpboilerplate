@@ -73,12 +73,13 @@ function run(executable, executableArgs, onDone) {
 
 /** Scopes de ejecuciones anteriores cuyo lanzador ya no existe: se detienen (procesos huérfanos). */
 function stopOrphanScopes() {
-  const listed = spawnSync("systemctl", ["list-units", "--type=scope", "--plain", "--no-legend", "--all", "erp-e2e-*"], { encoding: "utf8" });
+  const scope = typeof process.getuid === "function" && process.getuid() !== 0 ? ["--user"] : [];
+  const listed = spawnSync("systemctl", [...scope, "list-units", "--type=scope", "--plain", "--no-legend", "--all", "erp-e2e-*"], { encoding: "utf8" });
   for (const line of (listed.stdout ?? "").split("\n")) {
     const match = /^(erp-e2e-(\d+))\.scope\s/.exec(line.trim());
     if (match && !pidAlive(Number(match[2]))) {
       console.log(`e2e-sandbox: deteniendo ${match[1]}, huérfano de una ejecución anterior.`);
-      spawnSync("systemctl", ["stop", `${match[1]}.scope`], { stdio: "ignore" });
+      spawnSync("systemctl", [...scope, "stop", `${match[1]}.scope`], { stdio: "ignore" });
     }
   }
 }
@@ -101,11 +102,18 @@ if (sandboxOff) {
     process.exit(2);
   }
   const unit = `erp-e2e-${process.pid}`;
+  // Sin root, el scope va en el systemd del usuario (con memoria, CPU y tareas delegadas los
+  // límites son los mismos); con root, en el del sistema.
+  const userScope = typeof process.getuid === "function" && process.getuid() !== 0;
+  const cgroupDir = userScope
+    ? `/sys/fs/cgroup/user.slice/user-${process.getuid()}.slice/user@${process.getuid()}.service/app.slice/${unit}.scope`
+    : `/sys/fs/cgroup/system.slice/${unit}.scope`;
   // Sin MemoryHigh: con él (antes al 85 %) el kernel frenaba el scope en cuanto la compilación de
   // producción (~3 GB) lo rozaba y esta se arrastraba sin terminar nunca. Al llegar a MemoryMax el
   // kernel recupera caché y, si no basta, mata el scope: falla rápido en vez de colgarse.
   // MemorySwapMax=0 evita que el exceso se vaya a swap y ralentice todo el host.
   const systemdArgs = [
+    ...(userScope ? ["--user"] : []),
     "--scope", "--quiet", "--collect", `--unit=${unit}`,
     "-p", `MemoryMax=${memoryBytes}`,
     "-p", "MemorySwapMax=0",
@@ -128,7 +136,7 @@ if (sandboxOff) {
   let peakAnon = 0;
   const sampler = setInterval(() => {
     try {
-      const dir = `/sys/fs/cgroup/system.slice/${unit}.scope`;
+      const dir = cgroupDir;
       peak = Math.max(peak, Number(readFileSync(`${dir}/memory.peak`, "utf8")) || 0);
       const anon = /^anon (\d+)$/m.exec(readFileSync(`${dir}/memory.stat`, "utf8"))?.[1];
       peakAnon = Math.max(peakAnon, Number(anon) || 0);
@@ -140,7 +148,7 @@ if (sandboxOff) {
         stalledSince ||= Date.now();
         if (!abortReason && Date.now() - stalledSince >= PRESSURE_GRACE_SECONDS * 1000) {
           abortReason = "memory";
-          spawnSync("systemctl", ["stop", `${unit}.scope`], { stdio: "ignore" });
+          spawnSync("systemctl", [...(userScope ? ["--user"] : []), "stop", `${unit}.scope`], { stdio: "ignore" });
         }
       } else {
         stalledSince = 0;
@@ -154,7 +162,7 @@ if (sandboxOff) {
     const gb = (bytes) => (bytes / 1024 ** 3).toFixed(2);
     if (peak > 0) console.log(`e2e-sandbox: pico de memoria real ${gb(peakAnon)} GB · con caché de disco ${gb(peak)} GB · límite ${memoryMax}`);
     // Detiene el scope entero: ningún next dev, Chromium o worker queda huérfano.
-    spawnSync("systemctl", ["stop", `${unit}.scope`], { stdio: "ignore" });
+    spawnSync("systemctl", [...(userScope ? ["--user"] : []), "stop", `${unit}.scope`], { stdio: "ignore" });
     if (abortReason === "memory") {
       console.error(
         `e2e-sandbox: detenido: el límite de ${memoryMax} se quedaba corto y la ejecución estaba bloqueada esperando memoria.\n` +

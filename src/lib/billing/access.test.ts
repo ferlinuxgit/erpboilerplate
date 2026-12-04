@@ -45,6 +45,22 @@ describe("acceso según la suscripción", () => {
   });
 });
 
+describe("plan personalizado", () => {
+  it("cobro manual: sus módulos hasta la fecha pagada; vencido, solo lectura (salvo prueba en curso)", () => {
+    const manual = (paidUntil: Date | null, trialEndsAt: Date | null = null) => computeBillingAccess({ ...base, trialEndsAt, customPlan: { billing: "manual", modules: ["pos", "nada"], paidUntil } }, now);
+    expect(manual(days(10))).toMatchObject({ state: "custom", readOnly: false });
+    expect([...manual(days(10)).modules]).toEqual(["pos"]);
+    expect(manual(days(-1))).toMatchObject({ state: "canceled", readOnly: true });
+    expect(manual(null, days(3)).state).toBe("trial");
+  });
+
+  it("cobro por Stripe: manda la suscripción", () => {
+    const access = computeBillingAccess({ ...base, trialEndsAt: null, customPlan: { billing: "stripe", modules: ["crm"], paidUntil: null }, subscription: { status: "ACTIVE", addons: ["crm"], pastDueSince: null, currentPeriodEndsAt: days(20) } }, now);
+    expect(access.state).toBe("active");
+    expect([...access.modules]).toEqual(["crm"]);
+  });
+});
+
 describe("peticiones en solo lectura", () => {
   const readOnly = computeBillingAccess({ ...base, trialEndsAt: days(-1) }, now);
 

@@ -14,11 +14,13 @@ const stripeMocks = vi.hoisted(() => ({
   cancelModulesSubscription: vi.fn(),
 }));
 const dbRows = vi.hoisted(() => ({ current: [] as unknown[] }));
+const customPlanMocks = vi.hoisted(() => ({ getCustomPlan: vi.fn(async () => null as unknown) }));
 
 vi.mock("@/lib/current-user", () => ({ getUserSession }));
 vi.mock("@/lib/tenant", () => ({ ensureUserTenant }));
 vi.mock("@/server/audit", () => ({ recordAudit }));
 vi.mock("@/server/billing/stripe", () => stripeMocks);
+vi.mock("@/server/billing/custom-plan", () => customPlanMocks);
 vi.mock("@/server/modules/service", () => ({ setCompanyModule: vi.fn(async () => []) }));
 vi.mock("@/lib/db", () => ({
   db: {
@@ -47,7 +49,17 @@ describe("rutas de cobro", () => {
     getUserSession.mockResolvedValue(owner);
     ensureUserTenant.mockResolvedValue(context());
     dbRows.current = [];
+    customPlanMocks.getCustomPlan.mockResolvedValue(null);
     stripeMocks.ensureStripeCustomer.mockResolvedValue("cus_1");
+  });
+
+  it("con plan personalizado no se contrata el plan normal ni se cambian módulos sueltos", async () => {
+    customPlanMocks.getCustomPlan.mockResolvedValue({ billing: "stripe" });
+    const checkout = await import("@/app/api/billing/checkout/route");
+    const modules = await import("@/app/api/billing/modules/route");
+    expect((await checkout.POST(post({ modules: [] }))).status).toBe(409);
+    expect((await modules.POST(post({ modules: ["crm"] }))).status).toBe(409);
+    expect(stripeMocks.createSubscriptionCheckout).not.toHaveBeenCalled();
   });
 
   it("contratar: plan base + módulos válidos, con el cliente del espacio y vuelta a /billing", async () => {

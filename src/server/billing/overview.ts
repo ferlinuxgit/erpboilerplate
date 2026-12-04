@@ -6,17 +6,19 @@ import { db } from "@/lib/db";
 import { MODULES, type ModuleId } from "@/modules/registry";
 import { billingEnforced, getTenantBillingAccess } from "@/server/billing/access";
 import { getOcrCreditBalance, listOcrCreditMovements } from "@/server/billing/credits";
+import { customPlanBillingStatus, getCustomPlan } from "@/server/billing/custom-plan";
 import { stripe } from "@/server/billing/stripe";
 import { listModuleStates } from "@/server/modules/service";
 
 /** Todo lo que muestra la página de Facturación: estado, plan, módulos con precio y créditos. */
 export async function getBillingOverview(tenantId: string, companyId: string) {
-  const [access, [sub], balance, movements, moduleStates] = await Promise.all([
+  const [access, [sub], balance, movements, moduleStates, custom] = await Promise.all([
     getTenantBillingAccess(tenantId),
     db.select().from(subscription).where(eq(subscription.tenantId, tenantId)).limit(1),
     getOcrCreditBalance(tenantId),
     listOcrCreditMovements(tenantId, 15),
     listModuleStates(companyId),
+    getCustomPlan(tenantId),
   ]);
   const contracted = new Set((sub?.addons ?? []).filter(isPaidModule));
   const live = Boolean(sub?.stripeSubscriptionId && ["ACTIVE", "TRIALING", "PAST_DUE"].includes(sub.status));
@@ -54,6 +56,18 @@ export async function getBillingOverview(tenantId: string, companyId: string) {
           hasCustomer: Boolean(sub.stripeCustomerId),
           /** Suscripción de módulos creada pero sin pagar (el banco pidió confirmación o falló el cobro). */
           modulesPaymentPending: Boolean(sub.stripeModulesSubscriptionId && sub.modulesStatus && !["ACTIVE", "TRIALING"].includes(sub.modulesStatus)),
+        }
+      : null,
+    /** Plan pactado con la plataforma (sustituye al plan base y a los módulos sueltos). */
+    customPlan: custom
+      ? {
+          name: custom.name,
+          amountCents: custom.amountCents,
+          interval: custom.interval as "month" | "year",
+          billing: custom.billing as "stripe" | "manual",
+          paidUntil: custom.paidUntil?.toISOString() ?? null,
+          modules: custom.modules.filter(isPaidModule).map((id) => MODULES.find((entry) => entry.id === id)?.name ?? id),
+          status: customPlanBillingStatus(custom, sub ?? null),
         }
       : null,
     modules,

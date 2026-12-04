@@ -763,6 +763,15 @@
  },
  {
   "method": "POST",
+  "path": "/api/billing/custom-plan",
+  "area": "billing",
+  "summary": "Contratar el plan personalizado (cobro por Stripe): sin suscripción en curso se abre el pago; con una en curso se cambia a él (prorrateado) sin volver a pedir la tarjeta.",
+  "permissions": [
+   "billing.write"
+  ]
+ },
+ {
+  "method": "POST",
   "path": "/api/billing/modules",
   "area": "billing",
   "summary": "Cambia los módulos contratados (prorrateado). El plan base es anual y los módulos van en su propia suscripción mensual: se crea con el primer módulo y se cancela al quitar el último. Las suscripciones antiguas (plan y módulos juntos, al mes) se siguen cambiando en la misma. Los módulos añadidos quedan además activados en la empresa activa.",
@@ -2844,15 +2853,15 @@
   "area": "platform",
   "summary": "Suspender, reactivar, cortesía, ampliar la prueba o ajustar créditos de un espacio.",
   "permissions": [],
-  "body": "const actionSchema = z.discriminatedUnion(\"action\", [\n  z.object({ action: z.literal(\"suspend\"), reason: z.string().trim().min(3, \"Indica el motivo.\").max(300) }),\n  z.object({ action: z.literal(\"unsuspend\") }),\n  z.object({ action: z.literal(\"exempt\"), exempt: z.boolean() }),\n  z.object({ action: z.literal(\"extendTrial\"), days: z.number().int().min(1).max(365) }),\n  z.object({ action: z.literal(\"grantCredits\"), credits: z.number().int().min(-100_000).max(100_000).refine((value) => value !== 0), note: z.string().trim().max(200).default(\"\") }),\n  // Purga definitiva de un espacio dado de baja: hay que escribir su nombre exacto.\n  z.object({ action: z.literal(\"purge\"), confirmName: z.string() }),\n])"
+  "body": "const actionSchema = z.discriminatedUnion(\"action\", [\n  z.object({ action: z.literal(\"suspend\"), reason: z.string().trim().min(3, \"Indica el motivo.\").max(300) }),\n  z.object({ action: z.literal(\"unsuspend\") }),\n  z.object({ action: z.literal(\"exempt\"), exempt: z.boolean() }),\n  z.object({ action: z.literal(\"extendTrial\"), days: z.number().int().min(1).max(365) }),\n  z.object({ action: z.literal(\"grantCredits\"), credits: z.number().int().min(-100_000).max(100_000).refine((value) => value !== 0), note: z.string().trim().max(200).default(\"\") }),\n  // Purga definitiva de un espacio dado de baja: hay que escribir su nombre exacto.\n  z.object({ action: z.literal(\"purge\"), confirmName: z.string() }),\n  // Plan personalizado: crear o cambiar, retirar, registrar un pago manual o aplicarlo a su suscripción de Stripe.\n  z.object({ action: z.literal(\"saveCustomPlan\"), plan: customPlanInputSchema }),\n  z.object({ action: z.literal(\"removeCustomPlan\") }),\n  z.object({ action: z.literal(\"customPlanPayment\"), periods: z.number().int().min(1).max(36), note: z.string().trim().max(200).default(\"\") }),\n  z.object({ action: z.literal(\"applyCustomPlan\") }),\n])\n\nconst customPlanInputSchema = z.object({\n  name: z.string().trim().min(2, \"Ponle un nombre al plan.\").max(80),\n  amountCents: z.number().int().min(0, \"El importe no puede ser negativo.\").max(10_000_000),\n  interval: z.enum([\"month\", \"year\"]),\n  modules: z.array(z.string()).max(20).default([]),\n  billing: z.enum([\"stripe\", \"manual\"]),\n  /** Cobro manual: fecha (AAAA-MM-DD) hasta la que está pagado. */\n  paidUntil: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).nullable().optional(),\n  internalNotes: z.string().trim().max(1000).optional().default(\"\"),\n})"
  },
  {
   "method": "PATCH",
   "path": "/api/platform/users/{id}",
   "area": "platform",
-  "summary": "Bloquear, desbloquear o cerrar todas las sesiones de un usuario.",
+  "summary": "Soporte sobre un usuario: bloquear, desbloquear, cerrar sesiones, dar o quitar acceso al panel de plataforma, verificar el email o quitar la verificación en dos pasos.",
   "permissions": [],
-  "body": "const actionSchema = z.object({ action: z.enum([\"disable\", \"enable\", \"revokeSessions\"]) })"
+  "body": "const actionSchema = z.object({ action: z.enum([\"disable\", \"enable\", \"revokeSessions\", \"makeAdmin\", \"removeAdmin\", \"verifyEmail\", \"resetTwoFactor\"]) })"
  },
  {
   "method": "PATCH",

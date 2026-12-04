@@ -24,7 +24,7 @@ import * as schema from "@/db/schema";
 import { membership, session, tenant, user } from "@/db/schema";
 import { getTenantBillingAccess } from "@/server/billing/access";
 import { getOcrCreditBalance } from "@/server/billing/credits";
-import { applyPlatformTenantAction, applyPlatformUserAction, listPlatformTenants, summarizePlatform } from "@/server/platform/service";
+import { applyPlatformTenantAction, applyPlatformUserAction, listPlatformActivity, listPlatformTenants, listPlatformUsers, summarizePlatform } from "@/server/platform/service";
 
 beforeAll(async () => {
   vi.stubEnv("BILLING_ENFORCED", "true");
@@ -70,5 +70,21 @@ describe("panel de plataforma", () => {
     expect((await state.db.select().from(user).where(eq(user.id, "cliente")))[0].disabledAt).toBeInstanceOf(Date);
     expect(await state.db.select().from(session).where(eq(session.userId, "cliente"))).toHaveLength(0);
     await expect(applyPlatformUserAction("admin", "admin", { action: "disable" })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("lista usuarios con sus espacios y filtros; admin, verificar email y quitar 2 pasos quedan en la actividad", async () => {
+    const all = await listPlatformUsers();
+    expect(all.find((row) => row.id === "cliente")).toMatchObject({ email: "cliente@example.com", spaces: [{ tenantId: "t", tenantName: "Bar Pepe", role: "OWNER" }] });
+    expect((await listPlatformUsers({ filter: "admins" })).map((row) => row.id)).toEqual(["admin"]);
+    expect((await listPlatformUsers({ filter: "noSpace" })).map((row) => row.id)).toEqual(["admin"]);
+    await state.db.update(user).set({ totpEnabledAt: new Date(), totpSecretEncrypted: "x" }).where(eq(user.id, "cliente"));
+    await applyPlatformUserAction("admin", "cliente", { action: "resetTwoFactor" });
+    await applyPlatformUserAction("admin", "cliente", { action: "verifyEmail" });
+    await applyPlatformUserAction("admin", "cliente", { action: "makeAdmin" });
+    expect((await state.db.select().from(user).where(eq(user.id, "cliente")))[0]).toMatchObject({ totpEnabledAt: null, totpSecretEncrypted: null, emailVerified: true, platformAdmin: true });
+    await expect(applyPlatformUserAction("admin", "admin", { action: "removeAdmin" })).rejects.toMatchObject({ status: 409 });
+    const activity = await listPlatformActivity();
+    expect(activity.map((row) => row.action)).toEqual(expect.arrayContaining(["platform.user.resetTwoFactor", "platform.user.makeAdmin", "platform.tenant.suspend"]));
+    expect(activity[0]).toMatchObject({ actorName: "Admin", tenantName: "Bar Pepe" });
   });
 });

@@ -24,8 +24,9 @@ vi.mock("@/lib/db", async () => {
 });
 
 import * as schema from "@/db/schema";
-import { company, companySettings, subscription, tenant, user } from "@/db/schema";
+import { company, companySettings, customPlan, subscription, tenant, user } from "@/db/schema";
 import { getTenantBillingAccess } from "@/server/billing/access";
+import { registerCustomPlanPayment, removeCustomPlan, saveCustomPlan } from "@/server/billing/custom-plan";
 import { assertOcrCreditsAvailable, chargeOcrUsage, getOcrCreditBalance } from "@/server/billing/credits";
 import { handleStripeEvent, type WebhookDeps } from "@/server/billing/webhook";
 import { isModuleEnabled, listModuleStates, setCompanyModule } from "@/server/modules/service";
@@ -180,5 +181,45 @@ describe("módulos según el plan", () => {
     // Banca venía activada por defecto, pero no está contratada: no se puede usar.
     expect(states.find((entry) => entry.id === "banking")).toMatchObject({ enabled: false, inPlan: false, selected: true });
     await expect(setCompanyModule({ tenantId: "t3", companyId: "t3-co", actorUserId: USER, moduleId: "pos", enabled: true })).rejects.toMatchObject({ status: 402 });
+  });
+});
+
+describe("plan personalizado", () => {
+  const customEvent = (type: string, tenantId: string, created: number, amount: number) => ({
+    id: `evt_custom_${created}`,
+    type,
+    created,
+    data: { object: { id: `sub_${tenantId}`, customer: `cus_${tenantId}`, status: "active", cancel_at_period_end: false, metadata: { tenantId, kind: "plan", custom: "1" }, items: { data: [{ id: "si_c", current_period_end: created + 30 * 86_400, price: { id: `price_custom_${amount}`, unit_amount: amount, recurring: { interval: "month" }, metadata: { code: `custom:${tenantId}` } } }] } } },
+  }) as unknown as Stripe.Event;
+
+  it("cobro manual: activo con sus módulos hasta la fecha pagada; vencido, solo lectura; cada pago alarga un periodo", async () => {
+    await createTenant("c1", new Date(Date.now() - 86_400_000));
+    await saveCustomPlan(USER, "c1", { name: "Asesoría Pérez", amountCents: 4900, interval: "month", modules: ["hospitality"], billing: "manual", paidUntil: null, internalNotes: "" });
+    // Hostelería arrastra el TPV.
+    expect((await state.db.select().from(customPlan).where(eq(customPlan.tenantId, "c1")))[0].modules).toEqual(["hospitality", "pos"]);
+    expect(await getTenantBillingAccess("c1")).toMatchObject({ state: "canceled", readOnly: true, message: expect.stringContaining("plan personalizado") });
+    const paidUntil = await registerCustomPlanPayment(USER, "c1", 2, "Transferencia");
+    expect(paidUntil.getTime()).toBeGreaterThan(Date.now() + 55 * 86_400_000);
+    const access = await getTenantBillingAccess("c1");
+    expect(access).toMatchObject({ state: "custom", readOnly: false });
+    expect([...access.modules].sort()).toEqual(["hospitality", "pos"]);
+    await removeCustomPlan(USER, "c1");
+    expect((await getTenantBillingAccess("c1")).state).toBe("trial_expired");
+  });
+
+  it("cobro por Stripe: el webhook toma los módulos del plan y apunta el precio aplicado; no se puede retirar mientras se cobra", async () => {
+    await createTenant("c2", null);
+    await saveCustomPlan(USER, "c2", { name: "Cadena de bares", amountCents: 9900, interval: "month", modules: ["crm"], billing: "stripe", paidUntil: null, internalNotes: "" });
+    await handle(customEvent("customer.subscription.created", "c2", now + 100, 9900));
+    expect(await subscriptionOf("c2")).toMatchObject({ plan: "custom", status: "ACTIVE", addons: ["crm"] });
+    expect((await state.db.select().from(customPlan).where(eq(customPlan.tenantId, "c2")))[0]).toMatchObject({ appliedAmountCents: 9900, appliedInterval: "month" });
+    // Al cancelar la suscripción de módulos sueltos (al pasar al plan) no se pierden los incluidos.
+    await handle(subscriptionEvent("customer.subscription.deleted", { tenantId: "c2", id: "sub_mod_c2", kind: "modules", modules: ["banking"], created: now + 110 }));
+    expect((await subscriptionOf("c2")).addons).toEqual(["crm"]);
+    // Cambiar los módulos del plan se nota al momento.
+    await saveCustomPlan(USER, "c2", { name: "Cadena de bares", amountCents: 9900, interval: "month", modules: ["crm", "inventory"], billing: "stripe", paidUntil: null, internalNotes: "" });
+    expect((await subscriptionOf("c2")).addons).toEqual(["crm", "inventory"]);
+    await expect(removeCustomPlan(USER, "c2")).rejects.toMatchObject({ status: 409 });
+    await expect(saveCustomPlan(USER, "c2", { name: "Gratis", amountCents: 0, interval: "month", modules: [], billing: "stripe", paidUntil: null, internalNotes: "" })).rejects.toMatchObject({ status: 400 });
   });
 });
