@@ -1217,13 +1217,17 @@ export const expenseOcrJob = pgTable("expense_ocr_job", {
 ]);
 
 /**
- * Buzón de correo (IMAP) al que se reenvían facturas recibidas: el worker lo revisa y cada adjunto
- * (PDF o imagen) de un remitente permitido entra en la bandeja y se lee con OpenAI.
+ * Buzón de correo (IMAP) que revisa el worker. Hay uno por empresa y tipo:
+ * - EXPENSES: facturas reenviadas; cada PDF o imagen de un remitente permitido entra en la bandeja
+ *   de gastos y se lee con OpenAI.
+ * - BANK_STATEMENTS: extractos Norma 43 que el banco envía por correo; se importan en la cuenta
+ *   bancaria cuyo IBAN coincide.
  */
 export const expenseMailInbox = pgTable("expense_mail_inbox", {
   id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
   companyId: text("companyId").notNull().references(() => company.id, { onDelete: "cascade" }),
   tenantId: text("tenantId").notNull().references(() => tenant.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull().default("EXPENSES"),
   // Usuario que lo configuró: figura como autor de los documentos importados.
   configuredByUserId: text("configuredByUserId").notNull().references(() => user.id, { onDelete: "cascade" }),
   enabled: boolean("enabled").notNull().default(false),
@@ -1248,7 +1252,8 @@ export const expenseMailInbox = pgTable("expense_mail_inbox", {
   createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
 }, (table) => [
-  unique("expense_mail_inbox_company_unique").on(table.companyId),
+  unique("expense_mail_inbox_company_kind_unique").on(table.companyId, table.kind),
+  check("expense_mail_inbox_kind_valid", sql`${table.kind} IN ('EXPENSES', 'BANK_STATEMENTS')`),
 ]);
 
 // Preferencias de lectura automática de facturas por empresa. Sin fila = valores por defecto
@@ -2561,8 +2566,9 @@ export const sepaDirectDebitItem = pgTable("sepa_direct_debit_item", {
 ]);
 
 /**
- * Conexión PSD2 con un banco a través de GoCardless Bank Account Data (antes Nordigen).
- * Los identificadores del proveedor se guardan cifrados (AES-256-GCM) y nunca llegan al cliente.
+ * Conexión PSD2 con un banco a través de un agregador: GOCARDLESS (Bank Account Data, antes
+ * Nordigen) o ENABLE_BANKING. Los identificadores del proveedor (en Enable Banking, la sesión va en
+ * `requisitionIdEncrypted`) se guardan cifrados (AES-256-GCM) y nunca llegan al cliente.
  */
 export const bankConnection = pgTable("bank_connection", {
   id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
@@ -2571,6 +2577,8 @@ export const bankConnection = pgTable("bank_connection", {
   institutionId: text("institutionId").notNull(),
   institutionName: text("institutionName").notNull(),
   institutionLogo: text("institutionLogo"),
+  // Enable Banking: tipo de titular con el que se da el permiso (business | personal).
+  psuType: text("psuType"),
   requisitionIdEncrypted: text("requisitionIdEncrypted"),
   agreementIdEncrypted: text("agreementIdEncrypted"),
   // PENDING (esperando el consentimiento en el banco) | LINKED | EXPIRED | REVOKED | ERROR
@@ -2587,6 +2595,7 @@ export const bankConnection = pgTable("bank_connection", {
 }, (table) => [
   index("bank_connection_company_status_idx").on(table.companyId, table.status),
   check("bank_connection_status_valid", sql`${table.status} IN ('PENDING', 'LINKED', 'EXPIRED', 'REVOKED', 'ERROR')`),
+  check("bank_connection_provider_valid", sql`${table.provider} IN ('GOCARDLESS', 'ENABLE_BANKING')`),
 ]);
 
 /** Cuenta devuelta por el banco en una conexión PSD2 y la cuenta bancaria del ERP a la que se vuelca. */

@@ -11,11 +11,16 @@ import { recordAudit } from "@/server/audit";
 import { isModuleEnabled } from "@/server/modules/service";
 import { createExpenseOcrJob, sanitizeFileName } from "@/server/ocr/expense-ocr";
 import { isAllowedSender, mailInboxErrorMessage, parseAllowedSenders, selectInvoiceAttachments } from "@/server/ocr/mail-inbox-model";
+import { selectStatementAttachments } from "@/lib/bank-import/statement-mail";
+import { importNorma43FromMail } from "@/server/treasury/statement-mail";
 
 /**
  * Buzón de facturas por correo: la empresa configura una cuenta IMAP (p. ej. facturas@miempresa.es)
  * a la que reenvía las facturas recibidas. El worker la revisa cada pocos minutos y cada PDF o imagen
  * adjunto de un remitente permitido entra en la bandeja de gastos y se lee con OpenAI.
+ *
+ * El mismo mecanismo sirve para los extractos Norma 43 que el banco envía por correo (tipo
+ * BANK_STATEMENTS): cada extracto se importa en la cuenta bancaria con el mismo IBAN.
  *
  * Solo se procesan los correos que lleguen después de activarlo (se guarda el último UID leído).
  * Los procesados se marcan como leídos y, si se indica, se mueven a otra carpeta.
@@ -32,6 +37,13 @@ function encryptionSecret() {
 }
 
 type InboxRow = typeof expenseMailInbox.$inferSelect;
+
+export type MailInboxKind = "EXPENSES" | "BANK_STATEMENTS";
+
+const KIND_LABELS: Record<MailInboxKind, { audit: string; missing: string }> = {
+  EXPENSES: { audit: "expense.mailInbox", missing: "Configura primero el buzón de facturas." },
+  BANK_STATEMENTS: { audit: "treasury.statementInbox", missing: "Configura primero el buzón de extractos." },
+};
 
 export type MailInboxConnection = { host: string; port: number; secure: boolean; username: string; password: string; mailbox: string };
 
@@ -71,13 +83,13 @@ function toView(row: InboxRow | undefined): MailInboxSettingsView {
   };
 }
 
-async function loadRow(companyId: string) {
-  const [row] = await db.select().from(expenseMailInbox).where(eq(expenseMailInbox.companyId, companyId)).limit(1);
+async function loadRow(companyId: string, kind: MailInboxKind) {
+  const [row] = await db.select().from(expenseMailInbox).where(and(eq(expenseMailInbox.companyId, companyId), eq(expenseMailInbox.kind, kind))).limit(1);
   return row;
 }
 
-export async function getMailInboxSettings(companyId: string) {
-  return toView(await loadRow(companyId));
+export async function getMailInboxSettings(companyId: string, kind: MailInboxKind = "EXPENSES") {
+  return toView(await loadRow(companyId, kind));
 }
 
 export type MailInboxSettingsInput = {
@@ -103,8 +115,8 @@ function validate(input: MailInboxSettingsInput, hasStoredPassword: boolean) {
   }
 }
 
-export async function saveMailInboxSettings(actor: { tenantId: string; companyId: string; actorUserId: string }, input: MailInboxSettingsInput) {
-  const existing = await loadRow(actor.companyId);
+export async function saveMailInboxSettings(actor: { tenantId: string; companyId: string; actorUserId: string }, input: MailInboxSettingsInput, kind: MailInboxKind = "EXPENSES") {
+  const existing = await loadRow(actor.companyId, kind);
   validate(input, Boolean(existing?.passwordEncrypted));
   const connectionChanged = !existing
     || existing.host !== input.host.trim()
@@ -128,23 +140,23 @@ export async function saveMailInboxSettings(actor: { tenantId: string; companyId
   };
   await db
     .insert(expenseMailInbox)
-    .values({ ...values, tenantId: actor.tenantId, companyId: actor.companyId })
-    .onConflictDoUpdate({ target: expenseMailInbox.companyId, set: values });
+    .values({ ...values, tenantId: actor.tenantId, companyId: actor.companyId, kind })
+    .onConflictDoUpdate({ target: [expenseMailInbox.companyId, expenseMailInbox.kind], set: values });
   await recordAudit({
     tenantId: actor.tenantId,
     companyId: actor.companyId,
     actorUserId: actor.actorUserId,
-    action: "expense.mailInbox.update",
+    action: `${KIND_LABELS[kind].audit}.update`,
     entityName: "expenseMailInbox",
     entityId: actor.companyId,
     payload: { enabled: input.enabled, host: values.host, username: values.username, mailbox: values.mailbox, passwordChanged: Boolean(input.password) },
   });
-  return getMailInboxSettings(actor.companyId);
+  return getMailInboxSettings(actor.companyId, kind);
 }
 
-export async function deleteMailInboxSettings(actor: { tenantId: string; companyId: string; actorUserId: string }) {
-  await db.delete(expenseMailInbox).where(eq(expenseMailInbox.companyId, actor.companyId));
-  await recordAudit({ tenantId: actor.tenantId, companyId: actor.companyId, actorUserId: actor.actorUserId, action: "expense.mailInbox.delete", entityName: "expenseMailInbox", entityId: actor.companyId, payload: {} });
+export async function deleteMailInboxSettings(actor: { tenantId: string; companyId: string; actorUserId: string }, kind: MailInboxKind = "EXPENSES") {
+  await db.delete(expenseMailInbox).where(and(eq(expenseMailInbox.companyId, actor.companyId), eq(expenseMailInbox.kind, kind)));
+  await recordAudit({ tenantId: actor.tenantId, companyId: actor.companyId, actorUserId: actor.actorUserId, action: `${KIND_LABELS[kind].audit}.delete`, entityName: "expenseMailInbox", entityId: actor.companyId, payload: {} });
 }
 
 function imapClient(connection: MailInboxConnection) {
@@ -161,8 +173,8 @@ function imapClient(connection: MailInboxConnection) {
 }
 
 /** Prueba la conexión (con la contraseña indicada o la guardada). Devuelve cuántos correos hay en la carpeta. */
-export async function testMailInboxConnection(companyId: string, input: Omit<MailInboxSettingsInput, "enabled" | "allowedSenders"> & { allowedSenders?: string }) {
-  const stored = await loadRow(companyId);
+export async function testMailInboxConnection(companyId: string, input: Omit<MailInboxSettingsInput, "enabled" | "allowedSenders"> & { allowedSenders?: string }, kind: MailInboxKind = "EXPENSES") {
+  const stored = await loadRow(companyId, kind);
   const password = input.password || (stored?.passwordEncrypted ? openSecret(stored.passwordEncrypted, SECRET_PURPOSE, encryptionSecret()) : "");
   if (!password) throw new HttpError(400, "Indica la contraseña del buzón para probar la conexión.");
   const client = imapClient({ host: input.host.trim(), port: input.port, secure: input.secure, username: input.username.trim(), password, mailbox: input.mailbox.trim() || "INBOX" });
@@ -182,15 +194,45 @@ export async function testMailInboxConnection(companyId: string, input: Omit<Mai
   }
 }
 
-type CheckResult = { imported: number; ignoredSenders: number; skippedAttachments: number; messages: number };
+/** `imported`: documentos enviados a la bandeja (facturas) o movimientos importados (extractos). */
+type CheckResult = { imported: number; ignoredSenders: number; skippedAttachments: number; messages: number; unmatchedAccounts: string[] };
+type MessageResult = { imported: number; ignoredSender: boolean; skipped: number; unmatchedAccounts?: string[] };
+type ParsedMail = Awaited<ReturnType<typeof simpleParser>>;
 
-async function importMessage(row: InboxRow, raw: Buffer): Promise<{ imported: number; ignoredSender: boolean; skipped: number }> {
+/** Extractos Norma 43 adjuntos: se importan en la cuenta bancaria con el mismo IBAN. */
+async function importStatementMessage(row: InboxRow, parsed: ParsedMail, fromAddress: string | null): Promise<MessageResult> {
+  const { accepted, skipped } = selectStatementAttachments(parsed.attachments.map((attachment) => ({
+    filename: attachment.filename,
+    contentType: attachment.contentType,
+    size: attachment.size,
+    content: attachment.content,
+  })));
+  let imported = 0;
+  const unmatchedAccounts: string[] = [];
+  for (const file of accepted) {
+    try {
+      const result = await importNorma43FromMail(
+        { tenantId: row.tenantId, companyId: row.companyId, actorUserId: row.configuredByUserId },
+        file,
+        { from: fromAddress, subject: parsed.subject ?? null },
+      );
+      imported += result.imported;
+      unmatchedAccounts.push(...result.unmatchedAccounts);
+    } catch (error) {
+      logger.warn({ companyId: row.companyId, fileName: file.fileName, error: error instanceof Error ? error.message : String(error) }, "statement_mail_inbox.attachment_rejected");
+    }
+  }
+  return { imported, ignoredSender: false, skipped: skipped.length, unmatchedAccounts };
+}
+
+async function importMessage(row: InboxRow, raw: Buffer): Promise<MessageResult> {
   const parsed = await simpleParser(raw);
   const fromAddress = parsed.from?.value?.[0]?.address ?? null;
   if (!isAllowedSender(fromAddress, parseAllowedSenders(row.allowedSenders))) {
-    logger.info({ companyId: row.companyId, from: fromAddress }, "expense_mail_inbox.sender_ignored");
+    logger.info({ companyId: row.companyId, kind: row.kind, from: fromAddress }, "expense_mail_inbox.sender_ignored");
     return { imported: 0, ignoredSender: true, skipped: 0 };
   }
+  if (row.kind === "BANK_STATEMENTS") return importStatementMessage(row, parsed, fromAddress);
   const messageId = parsed.messageId ?? null;
   const { accepted, skipped } = selectInvoiceAttachments(parsed.attachments.map((attachment) => ({
     filename: attachment.filename,
@@ -229,10 +271,16 @@ async function importMessage(row: InboxRow, raw: Buffer): Promise<{ imported: nu
   return { imported, ignoredSender: false, skipped: skipped.length };
 }
 
+/** Aviso para la pantalla cuando un extracto trae cuentas que no están dadas de alta en la empresa. */
+function unmatchedWarning(accounts: string[]) {
+  if (accounts.length === 0) return null;
+  return `Se ignoraron movimientos de ${accounts.length === 1 ? "la cuenta" : "las cuentas"} ${accounts.join(", ")}: da de alta su IBAN en Tesorería › Cuentas bancarias y reenvía el extracto.`;
+}
+
 /** Revisa el buzón de una empresa e importa los adjuntos de los correos nuevos. */
 export async function checkMailInbox(row: InboxRow): Promise<CheckResult> {
   const startedAt = new Date();
-  const result: CheckResult = { imported: 0, ignoredSenders: 0, skippedAttachments: 0, messages: 0 };
+  const result: CheckResult = { imported: 0, ignoredSenders: 0, skippedAttachments: 0, messages: 0, unmatchedAccounts: [] };
   const password = openSecret(row.passwordEncrypted, SECRET_PURPOSE, encryptionSecret());
   const client = imapClient({ host: row.host, port: row.port, secure: row.secure, username: row.username, password, mailbox: row.mailbox });
   try {
@@ -266,6 +314,7 @@ export async function checkMailInbox(row: InboxRow): Promise<CheckResult> {
         result.messages += 1;
         result.imported += imported.imported;
         result.skippedAttachments += imported.skipped;
+        for (const label of imported.unmatchedAccounts ?? []) if (!result.unmatchedAccounts.includes(label)) result.unmatchedAccounts.push(label);
         if (imported.ignoredSender) result.ignoredSenders += 1;
         else processedUids.push(message.uid);
         processedUpTo = message.uid;
@@ -278,7 +327,7 @@ export async function checkMailInbox(row: InboxRow): Promise<CheckResult> {
       }
       await db
         .update(expenseMailInbox)
-        .set({ lastCheckedAt: startedAt, lastSuccessAt: new Date(), lastError: null, lastImportedCount: result.imported })
+        .set({ lastCheckedAt: startedAt, lastSuccessAt: new Date(), lastError: unmatchedWarning(result.unmatchedAccounts), lastImportedCount: result.imported })
         .where(eq(expenseMailInbox.id, row.id));
       if (result.messages > 0) logger.info({ companyId: row.companyId, ...result }, "expense_mail_inbox.checked");
       return result;
@@ -296,9 +345,9 @@ export async function checkMailInbox(row: InboxRow): Promise<CheckResult> {
 }
 
 /** «Comprobar ahora» desde la configuración. */
-export async function checkCompanyMailInbox(companyId: string) {
-  const row = await loadRow(companyId);
-  if (!row) throw new HttpError(404, "Configura primero el buzón de facturas.");
+export async function checkCompanyMailInbox(companyId: string, kind: MailInboxKind = "EXPENSES") {
+  const row = await loadRow(companyId, kind);
+  if (!row) throw new HttpError(404, KIND_LABELS[kind].missing);
   if (!row.enabled) throw new HttpError(409, "Activa el buzón para poder revisarlo.");
   return checkMailInbox(row);
 }
@@ -308,8 +357,8 @@ export async function checkAllMailInboxes() {
   const rows = await db.select().from(expenseMailInbox).where(eq(expenseMailInbox.enabled, true));
   let imported = 0;
   for (const row of rows) {
-    // Con el módulo de lectura desactivado el buzón no se revisa (se conserva su configuración).
-    if (!(await isModuleEnabled(row.companyId, "invoice-reading"))) continue;
+    // Con el módulo desactivado el buzón no se revisa (se conserva su configuración).
+    if (!(await isModuleEnabled(row.companyId, row.kind === "BANK_STATEMENTS" ? "banking" : "invoice-reading"))) continue;
     try {
       imported += (await checkMailInbox(row)).imported;
     } catch {

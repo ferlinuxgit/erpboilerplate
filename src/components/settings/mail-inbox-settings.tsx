@@ -18,6 +18,44 @@ const PRESETS = [
   { label: "IONOS", host: "imap.ionos.es", port: 993, secure: true, hint: "Usuario: la dirección completa del buzón." },
 ] as const;
 
+/** Textos y endpoints de cada tipo de buzón: facturas (gastos) o extractos Norma 43 (tesorería). */
+const VARIANTS = {
+  expenses: {
+    api: "/api/expenses/mail-inbox",
+    testId: "mail-inbox",
+    intro: (
+      <>
+        Crea un buzón solo para facturas (por ejemplo <span className="font-mono">facturas@tuempresa.es</span>) y reenvíale las que recibas.
+        Cada PDF o imagen adjunta de un remitente permitido aparecerá en la bandeja de gastos, ya leída con IA, para que la revises y registres.
+        Solo se procesan los correos que lleguen después de activarlo.
+      </>
+    ),
+    usernamePlaceholder: "facturas@tuempresa.es",
+    sendersHelp: "Direcciones o dominios (@proveedor.com), separados por comas. Los correos de otros remitentes se ignoran: así nadie más puede meter documentos en tu bandeja.",
+    sendersPlaceholder: "tu@correo.es, @proveedor.com",
+    importedLabel: "documentos importados",
+    checked: (imported: number) => `${imported} documento${imported === 1 ? "" : "s"} enviado${imported === 1 ? "" : "s"} a la bandeja`,
+    saveLabel: "Guardar buzón",
+  },
+  statements: {
+    api: "/api/treasury/statement-inbox",
+    testId: "statement-inbox",
+    intro: (
+      <>
+        En la banca online de empresa, programa el envío diario del extracto en <strong>Norma 43</strong> (también llamado Cuaderno 43 o AEB 43) a un buzón
+        solo para esto (por ejemplo <span className="font-mono">extractos@tuempresa.es</span>). Cada extracto se importa en la cuenta con el mismo IBAN,
+        sin duplicados y con tus reglas automáticas, y queda pendiente de conciliar. Solo se procesan los correos que lleguen después de activarlo.
+      </>
+    ),
+    usernamePlaceholder: "extractos@tuempresa.es",
+    sendersHelp: "La dirección o el dominio desde el que tu banco envía los extractos (por ejemplo @bancosantander.es), separados por comas. Los correos de otros remitentes se ignoran.",
+    sendersPlaceholder: "@tubanco.es, tu@correo.es",
+    importedLabel: "movimientos importados",
+    checked: (imported: number) => `${imported} movimiento${imported === 1 ? "" : "s"} importado${imported === 1 ? "" : "s"}`,
+    saveLabel: "Guardar buzón de extractos",
+  },
+} as const;
+
 type FormState = {
   enabled: boolean;
   host: string;
@@ -34,8 +72,9 @@ type FormState = {
  * Buzón al que se reenvían las facturas recibidas: el ERP lo revisa cada pocos minutos y cada PDF o
  * imagen adjunta de un remitente permitido entra en la bandeja de gastos, ya leída con IA.
  */
-export function MailInboxSettings({ initial, suggestedSender }: { initial: MailInboxSettingsView; suggestedSender?: string | null }) {
+export function MailInboxSettings({ initial, suggestedSender, variant = "expenses" }: { initial: MailInboxSettingsView; suggestedSender?: string | null; variant?: keyof typeof VARIANTS }) {
   const id = useId();
+  const copy = VARIANTS[variant];
   const [view, setView] = useState(initial);
   const [form, setForm] = useState<FormState>({
     enabled: initial.configured ? initial.enabled : true,
@@ -58,7 +97,7 @@ export function MailInboxSettings({ initial, suggestedSender }: { initial: MailI
     setPending(kind);
     setError(null);
     try {
-      const url = kind === "save" ? "/api/expenses/mail-inbox" : `/api/expenses/mail-inbox/${kind}`;
+      const url = kind === "save" ? copy.api : `${copy.api}/${kind}`;
       const response = await fetch(url, {
         method: kind === "save" ? "PUT" : "POST",
         headers: { "Content-Type": "application/json", ...getCsrfHeader() },
@@ -76,8 +115,8 @@ export function MailInboxSettings({ initial, suggestedSender }: { initial: MailI
         const checked = result as { imported: number; ignoredSenders: number; messages: number };
         toast.success(checked.messages === 0
           ? "No hay correos nuevos."
-          : `${checked.imported} documento${checked.imported === 1 ? "" : "s"} enviado${checked.imported === 1 ? "" : "s"} a la bandeja${checked.ignoredSenders ? ` · ${checked.ignoredSenders} correo${checked.ignoredSenders === 1 ? "" : "s"} de remitentes no permitidos ignorado${checked.ignoredSenders === 1 ? "" : "s"}` : ""}.`);
-        const refreshed = await fetch("/api/expenses/mail-inbox", { cache: "no-store" });
+          : `${copy.checked(checked.imported)}${checked.ignoredSenders ? ` · ${checked.ignoredSenders} correo${checked.ignoredSenders === 1 ? "" : "s"} de remitentes no permitidos ignorado${checked.ignoredSenders === 1 ? "" : "s"}` : ""}.`);
+        const refreshed = await fetch(copy.api, { cache: "no-store" });
         if (refreshed.ok) setView(await refreshed.json());
       }
     } catch (callError) {
@@ -92,25 +131,21 @@ export function MailInboxSettings({ initial, suggestedSender }: { initial: MailI
   return (
     <form
       className="space-y-4"
-      data-testid="mail-inbox-form"
+      data-testid={`${copy.testId}-form`}
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
         void call("save");
       }}
     >
-      <p className="max-w-3xl text-sm text-muted-foreground">
-        Crea un buzón solo para facturas (por ejemplo <span className="font-mono">facturas@tuempresa.es</span>) y reenvíale las que recibas.
-        Cada PDF o imagen adjunta de un remitente permitido aparecerá en la bandeja de gastos, ya leída con IA, para que la revises y registres.
-        Solo se procesan los correos que lleguen después de activarlo.
-      </p>
+      <p className="max-w-3xl text-sm text-muted-foreground">{copy.intro}</p>
 
       {view.configured ? (
-        <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="mail-inbox-status">
+        <div className="flex flex-wrap items-center gap-2 text-xs" data-testid={`${copy.testId}-status`}>
           <StatusBadge tone={!view.enabled ? "neutral" : view.lastError ? "danger" : "success"}>
             {!view.enabled ? "Desactivado" : view.lastError ? "Con error" : "Activo"}
           </StatusBadge>
-          {view.lastCheckedAt ? <span className="text-muted-foreground">Última revisión: {formatDateTime(view.lastCheckedAt)}{view.lastImportedCount ? ` · ${view.lastImportedCount} documentos importados` : ""}</span> : <span className="text-muted-foreground">Aún no se ha revisado.</span>}
+          {view.lastCheckedAt ? <span className="text-muted-foreground">Última revisión: {formatDateTime(view.lastCheckedAt)}{view.lastImportedCount ? ` · ${view.lastImportedCount} ${copy.importedLabel}` : ""}</span> : <span className="text-muted-foreground">Aún no se ha revisado.</span>}
           {view.lastError ? <span className="basis-full text-danger-text" role="alert">{view.lastError}</span> : null}
         </div>
       ) : null}
@@ -148,7 +183,7 @@ export function MailInboxSettings({ initial, suggestedSender }: { initial: MailI
       </label>
       <div className="grid gap-3 sm:grid-cols-2">
         <AccessibleField id={`${id}-username`} label="Usuario" required helperText="Normalmente, la dirección de correo completa.">
-          <Input autoComplete="off" onChange={(event) => set("username", event.target.value)} placeholder="facturas@tuempresa.es" value={form.username} />
+          <Input autoComplete="off" onChange={(event) => set("username", event.target.value)} placeholder={copy.usernamePlaceholder} value={form.username} />
         </AccessibleField>
         <AccessibleField
           id={`${id}-password`}
@@ -171,9 +206,9 @@ export function MailInboxSettings({ initial, suggestedSender }: { initial: MailI
         id={`${id}-senders`}
         label="Remitentes permitidos"
         required
-        helperText="Direcciones o dominios (@proveedor.com), separados por comas. Los correos de otros remitentes se ignoran: así nadie más puede meter documentos en tu bandeja."
+        helperText={copy.sendersHelp}
       >
-        <Textarea onChange={(event) => set("allowedSenders", event.target.value)} placeholder="tu@correo.es, @proveedor.com" rows={2} value={form.allowedSenders} />
+        <Textarea onChange={(event) => set("allowedSenders", event.target.value)} placeholder={copy.sendersPlaceholder} rows={2} value={form.allowedSenders} />
       </AccessibleField>
       <label className="flex items-center gap-2 text-sm font-medium" htmlFor={`${id}-enabled`}>
         <input checked={form.enabled} id={`${id}-enabled`} onChange={(event) => set("enabled", event.target.checked)} type="checkbox" />
@@ -187,11 +222,11 @@ export function MailInboxSettings({ initial, suggestedSender }: { initial: MailI
             Comprobar ahora
           </SubmitButton>
         ) : null}
-        <SubmitButton data-testid="mail-inbox-test" onClick={() => void call("test")} pending={pending === "test"} pendingLabel="Conectando…" type="button" variant="outline">
+        <SubmitButton data-testid={`${copy.testId}-test`} onClick={() => void call("test")} pending={pending === "test"} pendingLabel="Conectando…" type="button" variant="outline">
           Probar conexión
         </SubmitButton>
-        <SubmitButton data-testid="mail-inbox-save" pending={pending === "save"} pendingLabel="Guardando…">
-          Guardar buzón
+        <SubmitButton data-testid={`${copy.testId}-save`} pending={pending === "save"} pendingLabel="Guardando…">
+          {copy.saveLabel}
         </SubmitButton>
       </div>
     </form>

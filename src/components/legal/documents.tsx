@@ -89,7 +89,8 @@ function Subprocessors() {
         ["Hetzner Online GmbH", "Servidores donde se aloja la aplicación, la base de datos, los documentos y el correo saliente", "Alemania y Finlandia (UE)"],
         ["Stripe Payments Europe, Ltd.", "Cobro de las suscripciones y emisión de sus facturas", "Irlanda (UE); transferencias a EE. UU. con cláusulas contractuales tipo y Marco de Privacidad de Datos"],
         ["OpenAI Ireland Ltd.", "Lectura con IA de facturas y tiques, solo cuando usas esa función", "UE y EE. UU. (Marco de Privacidad de Datos UE-EE. UU. y cláusulas tipo); no se usan para entrenar modelos"],
-        ["GoCardless (Bank Account Data)", "Lectura de movimientos bancarios por PSD2, solo si conectas un banco", "UE"],
+        ["Enable Banking Oy", "Lectura de movimientos bancarios por PSD2 (entidad de información sobre cuentas supervisada en Finlandia), solo si conectas un banco", "Finlandia (UE)"],
+        ["GoCardless (Bank Account Data)", "Lectura de movimientos bancarios por PSD2, solo en conexiones creadas con este servicio", "UE"],
         ["Agencia Tributaria", "Envío de registros VERI*FACTU y SII que tú ordenas", "España (cesión por obligación legal, no es un proveedor)"],
       ]}
     />

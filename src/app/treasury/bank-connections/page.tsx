@@ -1,9 +1,11 @@
+import { MailInboxSettings } from "@/components/settings/mail-inbox-settings";
 import { BankConnectionsManager } from "@/components/treasury/bank-connections-manager";
 import { EmptyState, InlineAlert, PageHeader, PageSection, PageShell } from "@/components/ui/page";
-import { bankSyncIntervalHours, isBankConnectionsEnabled } from "@/lib/bank-connections-config";
+import { bankProviderLabel, getBankConnectionsConfig } from "@/lib/bank-connections-config";
 import { requireContext } from "@/lib/current-context";
 import { can } from "@/lib/rbac";
 import { listBankConnections } from "@/server/bank-connections/service";
+import { getMailInboxSettings } from "@/server/ocr/mail-inbox";
 import { listBankAccounts } from "@/server/treasury/service";
 
 const resultMessages: Record<string, { tone: "success" | "warning" | "danger"; text: string }> = {
@@ -17,31 +19,37 @@ export default async function BankConnectionsPage({ searchParams }: { searchPara
   const ctx = await requireContext("treasury.read");
   const params = await searchParams;
   const result = typeof params.result === "string" ? resultMessages[params.result] : undefined;
-  const enabled = isBankConnectionsEnabled();
-  const [connections, accounts] = enabled ? await Promise.all([listBankConnections(ctx.company.id), listBankAccounts(ctx.company.id)]) : [[], []];
+  const config = getBankConnectionsConfig();
+  const enabled = config !== null;
+  const canManageInbox = can(ctx.membership.role, "settings.manage");
+  const [connections, accounts, statementInbox] = await Promise.all([
+    enabled ? listBankConnections(ctx.company.id) : Promise.resolve([]),
+    enabled ? listBankAccounts(ctx.company.id) : Promise.resolve([]),
+    getMailInboxSettings(ctx.company.id, "BANK_STATEMENTS"),
+  ]);
   return (
     <PageShell>
       <PageHeader
         eyebrow="Tesorería"
         title="Conexión con el banco (PSD2)"
-        description="Recibe los movimientos de tus cuentas automáticamente, sin descargar extractos."
+        description="Recibe los movimientos de tus cuentas automáticamente: por PSD2 o con los extractos Norma 43 que tu banco envía por correo."
         backHref="/treasury"
         backLabel="Volver al resumen"
       />
       {result ? <InlineAlert tone={result.tone}>{result.text}</InlineAlert> : null}
       <PageSection title="Cómo funciona y qué datos vemos" description="Tu banco, tu permiso.">
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-          <li>La conexión usa la normativa europea PSD2 a través de GoCardless (Bank Account Data), entidad autorizada para acceder a información de cuentas.</li>
+          <li>La conexión usa la normativa europea PSD2 a través de {config ? bankProviderLabel(config.defaultProvider) : "un agregador"}, entidad autorizada para acceder a información de cuentas.</li>
           <li>Das el permiso en la web de tu banco con tus claves habituales: nunca las vemos ni las guardamos.</li>
           <li>Es de solo lectura: saldos, datos de la cuenta y movimientos. No se puede mover dinero.</li>
-          <li>El permiso dura 90 días (lo marca la ley); te avisaremos antes para renovarlo. Puedes retirarlo cuando quieras aquí o en tu banco.</li>
-          <li>Los movimientos se sincronizan cada {bankSyncIntervalHours()} horas y cuando pulses «Sincronizar ahora»; entran como en la importación de extractos, sin duplicados, y quedan pendientes de conciliar.</li>
+          <li>El permiso dura un tiempo limitado (entre 90 y 180 días, según el banco); te avisaremos antes para renovarlo. Puedes retirarlo cuando quieras aquí o en tu banco.</li>
+          <li>Los movimientos se sincronizan cada {config?.syncIntervalHours ?? 6} horas y cuando pulses «Sincronizar ahora»; entran como en la importación de extractos, sin duplicados, y quedan pendientes de conciliar.</li>
         </ul>
       </PageSection>
       {!enabled ? (
         <EmptyState
           title="Conexión automática no disponible"
-          description="El administrador del servidor debe configurar las credenciales de GoCardless Bank Account Data (GOCARDLESS_SECRET_ID y GOCARDLESS_SECRET_KEY). Mientras tanto puedes importar los extractos en CSV, Excel o Norma 43 desde «Importar extracto»."
+          description="El administrador del servidor debe configurar las credenciales de Enable Banking (ENABLE_BANKING_APPLICATION_ID y ENABLE_BANKING_PRIVATE_KEY). Mientras tanto puedes recibir los extractos Norma 43 por correo (abajo) o importarlos desde «Importar extracto»."
         />
       ) : (
         <PageSection title="Bancos conectados" description="Estado del permiso, última sincronización y cuenta de destino de cada cuenta del banco.">
@@ -52,6 +60,20 @@ export default async function BankConnectionsPage({ searchParams }: { searchPara
           />
         </PageSection>
       )}
+      <PageSection
+        className="scroll-mt-24"
+        description="Para cualquier banco, sin agregadores: tu banco envía el extracto cada día a un buzón y se importa solo."
+        id="extractos-correo"
+        title="Extractos Norma 43 por correo"
+      >
+        {canManageInbox ? (
+          <MailInboxSettings initial={statementInbox} variant="statements" />
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {statementInbox.configured && statementInbox.enabled ? "El buzón de extractos está activo." : "Pide a un administrador que configure el buzón de extractos."}
+          </p>
+        )}
+      </PageSection>
     </PageShell>
   );
 }

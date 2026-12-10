@@ -48,3 +48,31 @@ test("lectura solo con OpenAI y buzón de facturas por email", async ({ page }) 
   await expect(page.getByTestId("mail-inbox-form").getByLabel("Contraseña")).toHaveValue("");
   await expect(page.getByTestId("mail-inbox-status")).toContainText("Desactivado");
 });
+
+test("buzón de extractos Norma 43 por correo, independiente del de facturas", async ({ page }) => {
+  test.setTimeout(90_000);
+  await registerAndSignIn(page, "Statement Inbox E2E");
+  await completeOnboarding(page, "Empresa extractos E2E S.L.");
+
+  await page.goto("/treasury/bank-connections#extractos-correo");
+  const form = page.getByTestId("statement-inbox-form");
+  await expect(form).toBeVisible();
+  await expect(form).toContainText("Norma 43");
+
+  await form.getByLabel("Servidor IMAP").fill("imap.empresa.test");
+  await form.getByLabel("Usuario").fill("extractos@empresa.test");
+  await form.getByLabel("Contraseña").fill("secreto");
+  await form.getByLabel("Remitentes permitidos").fill("@banco.test");
+  await form.getByLabel("Revisar este buzón automáticamente").uncheck();
+  const saved = page.waitForResponse((response) => response.url().endsWith("/api/treasury/statement-inbox") && response.request().method() === "PUT");
+  await page.getByTestId("statement-inbox-save").click();
+  const response = await saved;
+  expect(response.ok()).toBe(true);
+  expect(await response.json()).toMatchObject({ configured: true, enabled: false, hasPassword: true, username: "extractos@empresa.test", allowedSenders: "@banco.test" });
+
+  // El buzón de facturas sigue sin configurar: son dos buzones distintos.
+  const expenses = await page.request.get("/api/expenses/mail-inbox");
+  expect(await expenses.json()).toMatchObject({ configured: false });
+  await page.reload();
+  await expect(page.getByTestId("statement-inbox-status")).toContainText("Desactivado");
+});

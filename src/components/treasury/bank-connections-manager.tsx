@@ -26,7 +26,8 @@ type Connection = {
   needsRenewal: boolean;
   accounts: ConnectionAccount[];
 };
-type Institution = { id: string; name: string; bic: string | null };
+type PsuType = "business" | "personal";
+type Institution = { id: string; name: string; bic: string | null; psuTypes?: PsuType[] };
 type Account = { id: string; bankName: string; iban: string };
 
 const statusLabels: Record<string, string> = { PENDING: "Esperando permiso", LINKED: "Conectado", EXPIRED: "Permiso caducado", ERROR: "Error" };
@@ -52,6 +53,7 @@ export function BankConnectionsManager({ accounts, canWrite, connections }: { ac
   const [institutions, setInstitutions] = useState<Institution[] | null>(null);
   const [query, setQuery] = useState("");
   const [institutionId, setInstitutionId] = useState("");
+  const [psuType, setPsuType] = useState<PsuType>("business");
   const [error, setError] = useState<string | null>(null);
 
   async function loadInstitutions() {
@@ -88,6 +90,10 @@ export function BankConnectionsManager({ accounts, canWrite, connections }: { ac
     }
   }
 
+  const selected = institutions?.find((institution) => institution.id === institutionId) ?? null;
+  // Solo se pregunta el tipo de cuenta si el banco admite las dos (Enable Banking).
+  const askPsuType = Boolean(selected?.psuTypes && selected.psuTypes.includes("business") && selected.psuTypes.includes("personal"));
+  const effectivePsuType: PsuType | null = selected?.psuTypes?.length ? (askPsuType ? psuType : selected.psuTypes[0]) : null;
   const filtered = (institutions ?? []).filter((institution) => institution.name.toLocaleLowerCase("es-ES").includes(query.trim().toLocaleLowerCase("es-ES"))).slice(0, 200);
 
   return (
@@ -110,7 +116,7 @@ export function BankConnectionsManager({ accounts, canWrite, connections }: { ac
           </div>
           {connection.needsRenewal ? (
             <InlineAlert tone="warning">
-              {connection.status === "EXPIRED" ? "El permiso de 90 días ha caducado: renuévalo para seguir recibiendo movimientos." : "El permiso de 90 días caduca pronto: renuévalo para no perder movimientos."}
+              {connection.status === "EXPIRED" ? "El permiso del banco ha caducado: renuévalo para seguir recibiendo movimientos." : "El permiso del banco caduca pronto: renuévalo para no perder movimientos."}
             </InlineAlert>
           ) : null}
           {connection.accounts.length > 0 ? (
@@ -183,8 +189,16 @@ export function BankConnectionsManager({ accounts, canWrite, connections }: { ac
                   {filtered.map((institution) => <option key={institution.id} value={institution.id}>{institution.name}</option>)}
                 </Select>
               </AccessibleField>
+              {askPsuType ? (
+                <AccessibleField helperText="Es el acceso con el que entras en la banca online: el de empresa o el tuyo personal (autónomos)." id="bank-connection-psu-type" label="Tipo de acceso">
+                  <Select onChange={(event) => setPsuType(event.target.value as PsuType)} value={psuType}>
+                    <option value="business">Banca de empresa</option>
+                    <option value="personal">Banca de particulares (autónomos)</option>
+                  </Select>
+                </AccessibleField>
+              ) : null}
               <div className="sm:col-span-2">
-                <Button disabled={!institutionId || busy !== null} onClick={() => void run("connect", () => goToBank(send("/api/bank-connections", "POST", { institutionId })))} type="button">
+                <Button disabled={!institutionId || busy !== null} onClick={() => void run("connect", () => goToBank(send("/api/bank-connections", "POST", { institutionId, psuType: effectivePsuType })))} type="button">
                   {busy === "connect" ? "Abriendo tu banco…" : "Ir a mi banco a dar permiso"}
                 </Button>
                 <p className="mt-1 text-xs text-muted-foreground">Te llevaremos a la web de tu banco. Al terminar volverás aquí automáticamente.</p>

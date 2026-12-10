@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { and, eq, gte, inArray, lte } from "drizzle-orm";
 
-import { bankAccount, bankTransaction } from "@/db/schema";
+import { bankAccount, bankTransaction, fiscalYear } from "@/db/schema";
 import { planImport, planReferenceImport } from "@/lib/bank-import/dedupe";
 import { looksLikeNorma43, matchesSpanishIban, parseNorma43, type Norma43Result } from "@/lib/bank-import/norma43";
 import { applyMapping, decodeText, guessMapping, parseDelimited, validateMapping, type BankImportMapping } from "@/lib/bank-import/tabular";
@@ -285,4 +285,14 @@ export async function importMovements(actor: Omit<TreasuryActor, "activeFiscalYe
     }
     return { importedIds, duplicates: plan.duplicates, locked };
   });
+}
+
+/** Ejercicio abierto en una fecha ("" si no hay): lo necesitan las reglas automáticas fuera de una petición. */
+export async function currentFiscalYearId(companyId: string, now = new Date()) {
+  const [row] = await db
+    .select({ id: fiscalYear.id })
+    .from(fiscalYear)
+    .where(and(eq(fiscalYear.companyId, companyId), lte(fiscalYear.startsAt, now), gte(fiscalYear.endsAt, now)))
+    .limit(1);
+  return row?.id ?? "";
 }

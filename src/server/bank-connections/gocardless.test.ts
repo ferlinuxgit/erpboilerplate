@@ -137,10 +137,10 @@ describe("booked transactions mapping", () => {
 });
 
 describe("configuration and secrets", () => {
-  it("is disabled without GoCardless credentials and reads the sync interval", () => {
+  it("is disabled without provider credentials and reads the sync interval", () => {
     expect(getBankConnectionsConfig({ JWT_SECRET: "x".repeat(32) })).toBeNull();
     const enabled = getBankConnectionsConfig({ GOCARDLESS_SECRET_ID: "id", GOCARDLESS_SECRET_KEY: "key", JWT_SECRET: "x".repeat(32), APP_URL: "https://erp.test/" });
-    expect(enabled).toMatchObject({ baseUrl: GOCARDLESS_DEFAULT_BASE_URL, appUrl: "https://erp.test", syncIntervalHours: 6 });
+    expect(enabled).toMatchObject({ defaultProvider: "GOCARDLESS", gocardless: { baseUrl: GOCARDLESS_DEFAULT_BASE_URL }, enableBanking: null, appUrl: "https://erp.test", syncIntervalHours: 6 });
     expect(bankSyncIntervalHours({ BANK_SYNC_INTERVAL_HOURS: "12" })).toBe(12);
     expect(bankSyncIntervalHours({ BANK_SYNC_INTERVAL_HOURS: "abc" })).toBe(6);
   });

@@ -1,4 +1,5 @@
-import type { BankConnectionsConfig } from "@/lib/bank-connections-config";
+import type { GoCardlessConfig } from "@/lib/bank-connections-config";
+import { BankProviderError } from "@/server/bank-connections/provider-error";
 
 /*
  * Cliente HTTP mínimo de GoCardless Bank Account Data (API v2, antes Nordigen).
@@ -29,15 +30,10 @@ export type GoCardlessTransaction = {
 };
 export type TransactionsResponse = { transactions: { booked: GoCardlessTransaction[]; pending?: GoCardlessTransaction[] } };
 
-export class GoCardlessError extends Error {
-  readonly status: number;
-  readonly detail: string;
-
+export class GoCardlessError extends BankProviderError {
   constructor(status: number, detail: string) {
-    super(`GoCardless ${status}: ${detail}`);
+    super("GoCardless", status, detail);
     this.name = "GoCardlessError";
-    this.status = status;
-    this.detail = detail;
   }
 
   /** El consentimiento del banco ha caducado o se ha revocado: hay que renovarlo. */
@@ -62,11 +58,11 @@ export function clearGoCardlessTokenCache() {
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export class GoCardlessClient {
-  private readonly config: Pick<BankConnectionsConfig, "secretId" | "secretKey" | "baseUrl">;
+  private readonly config: GoCardlessConfig;
   private readonly fetchImpl: FetchLike;
   private readonly now: () => number;
 
-  constructor(config: Pick<BankConnectionsConfig, "secretId" | "secretKey" | "baseUrl">, options: { fetchImpl?: FetchLike; now?: () => number } = {}) {
+  constructor(config: GoCardlessConfig, options: { fetchImpl?: FetchLike; now?: () => number } = {}) {
     this.config = config;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
     this.now = options.now ?? (() => Date.now());

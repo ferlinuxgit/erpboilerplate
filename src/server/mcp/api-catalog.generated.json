@@ -683,7 +683,7 @@
   "method": "GET",
   "path": "/api/bank-connections/institutions",
   "area": "bank-connections",
-  "summary": "Bancos españoles disponibles para la conexión PSD2 (solo nombre, id y logo).",
+  "summary": "Bancos españoles disponibles para la conexión PSD2 (nombre, id, logo y tipos de titular admitidos).",
   "permissions": [
    "treasury.write"
   ]
@@ -705,7 +705,7 @@
   "permissions": [
    "treasury.write"
   ],
-  "body": "const payloadSchema = z.object({ institutionId: z.string().trim().min(1).max(120) })"
+  "body": "const payloadSchema = z.object({ institutionId: z.string().trim().min(1).max(200), psuType: z.enum([\"business\", \"personal\"]).nullish() })"
  },
  {
   "method": "GET",
@@ -4596,6 +4596,52 @@
    "treasury.write"
   ],
   "body": "const rulePayloadSchema = z.object({\n  name: z.string().trim().max(120).nullable().optional(),\n  conceptContains: z.string().trim().min(3, \"Indica al menos 3 letras del concepto.\").max(120),\n  direction: z.enum([\"ANY\", \"IN\", \"OUT\"]).optional(),\n  minAmount: z.number().nonnegative().nullable().optional(),\n  maxAmount: z.number().nonnegative().nullable().optional(),\n  accountId: z.string().trim().min(1).nullable().optional(),\n  partnerId: z.string().trim().min(1).nullable().optional(),\n  autoApply: z.boolean().optional(),\n  isActive: z.boolean().optional(),\n})"
+ },
+ {
+  "method": "POST",
+  "path": "/api/treasury/statement-inbox/check",
+  "area": "treasury",
+  "summary": "«Comprobar ahora»: importa ya los extractos nuevos (si no, el worker lo hace cada pocos minutos).",
+  "permissions": [
+   "treasury.write"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/treasury/statement-inbox",
+  "area": "treasury",
+  "summary": "Buzón al que el banco envía los extractos Norma 43. La contraseña nunca se devuelve.",
+  "permissions": [
+   "treasury.read"
+  ]
+ },
+ {
+  "method": "PUT",
+  "path": "/api/treasury/statement-inbox",
+  "area": "treasury",
+  "summary": "Buzón al que el banco envía los extractos Norma 43. La contraseña nunca se devuelve.",
+  "permissions": [
+   "settings.manage"
+  ],
+  "body": "const mailInboxPayloadSchema = z.object({\n  enabled: z.boolean(),\n  host: z.string().trim().max(255),\n  port: z.coerce.number().int(),\n  secure: z.boolean(),\n  username: z.string().trim().max(320),\n  password: z.string().max(500).optional().or(z.literal(\"\")),\n  mailbox: z.string().trim().max(255).default(\"INBOX\"),\n  processedMailbox: z.string().trim().max(255).optional().or(z.literal(\"\")),\n  allowedSenders: z.string().max(4000),\n})"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/treasury/statement-inbox",
+  "area": "treasury",
+  "summary": "Buzón al que el banco envía los extractos Norma 43. La contraseña nunca se devuelve.",
+  "permissions": [
+   "settings.manage"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/treasury/statement-inbox/test",
+  "area": "treasury",
+  "summary": "Prueba la conexión IMAP con los datos del formulario (sin guardarlos).",
+  "permissions": [
+   "settings.manage"
+  ]
  },
  {
   "method": "GET",
