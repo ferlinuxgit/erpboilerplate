@@ -1,4 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import nodemailer from "nodemailer";
 import { afterEach, describe, expect, it } from "vitest";
@@ -34,8 +38,8 @@ function fakeApp(options: { deliverStatus?: number; down?: boolean } = {}) {
 
 let server: ReturnType<typeof createInboundSmtpServer> | null = null;
 
-async function start(app: ReturnType<typeof fakeApp>, maxBytes = 1024 * 1024) {
-  server = createInboundSmtpServer({ appUrl: "https://norpie.test", secret: SECRET, domain: DOMAIN, hostname: "mx.norpie.test", maxBytes, fetch: app.fetchImpl });
+async function start(app: ReturnType<typeof fakeApp>, maxBytes = 1024 * 1024, tls?: { key: Buffer; cert: Buffer }) {
+  server = createInboundSmtpServer({ appUrl: "https://norpie.test", secret: SECRET, domain: DOMAIN, hostname: "mx.norpie.test", maxBytes, fetch: app.fetchImpl, tls });
   await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
   const { port } = server.server.address() as AddressInfo;
   return nodemailer.createTransport({ host: "127.0.0.1", port, secure: false, ignoreTLS: true, tls: { rejectUnauthorized: false } });
@@ -84,6 +88,19 @@ describe("servicio SMTP de correo entrante", () => {
   it("si la app falla al procesar, error temporal para no perder el correo", async () => {
     const transport = await start(fakeApp({ deliverStatus: 500 }));
     await expect(transport.sendMail(message(known))).rejects.toMatchObject({ responseCode: 451 });
+  });
+
+  it("con certificado ofrece STARTTLS y entrega el correo cifrado", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "inbound-tls-"));
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=mx.norpie.test", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio: "ignore" });
+    const app = fakeApp();
+    await start(app, 1024 * 1024, { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) });
+    const { port } = server!.server.address() as AddressInfo;
+    // requireTLS: si el servidor no ofreciera STARTTLS, el envío fallaría.
+    const transport = nodemailer.createTransport({ host: "127.0.0.1", port, secure: false, requireTLS: true, tls: { rejectUnauthorized: false } });
+    const info = await transport.sendMail(message(known));
+    expect(info.accepted).toEqual([known]);
+    expect(app.calls.some((call) => call.path.startsWith("/api/inbound-mail/message"))).toBe(true);
   });
 
   it("rechaza correos más grandes que el límite", async () => {

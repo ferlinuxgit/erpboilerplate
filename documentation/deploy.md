@@ -186,6 +186,11 @@ el banco*; el buzón IMAP queda como alternativa.
   `src/lib/inbound-mail.ts`, `src/server/inbound-mail/smtp-relay.ts` (no se redespliega en cada push).
 - **DNS**: `A mx.norpie.com → IP del servidor` y `MX in.norpie.com → mx.norpie.com` (prioridad 10).
   Abrir el puerto 25 de entrada en el cortafuegos del servidor.
+- **TLS (STARTTLS)**: el certificado de `mx.norpie.com` lo emite y renueva Traefik (la app del servicio
+  tiene ese dominio, que solo sirve `/api/health`). En el servidor, `/usr/local/bin/norpie-inbound-mail-cert`
+  (cron `/etc/cron.d/norpie-inbound-mail-cert`) copia solo ese certificado de `acme.json` al directorio
+  montado en `/tls` del contenedor (`INBOUND_MAIL_TLS_KEY_FILE=/tls/key.pem`,
+  `INBOUND_MAIL_TLS_CERT_FILE=/tls/cert.pem`). El servicio lo recarga solo al renovarse.
 - Prueba: `swaks --to gastos-<token>@in.norpie.com --server mx.norpie.com --attach factura.pdf`.
 
 ## Factura electrónica (Facturae, UBL y FACe)
