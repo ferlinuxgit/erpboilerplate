@@ -1,11 +1,15 @@
 "use client";
 
+import { Eye } from "@phosphor-icons/react";
 import Link from "next/link";
+import { useState } from "react";
 
 import { BankTransactionRowActions } from "@/components/treasury/bank-transaction-row-actions";
+import { InvoicePreviewDialog } from "@/components/treasury/invoice-preview-dialog";
 import {
   capitalize,
   useReconciliationActions,
+  type InvoiceRef,
   type ReconcilableMovement,
   type ReconciliationOptions,
   type WorkbenchSuggestion,
@@ -34,10 +38,30 @@ type BankTransactionRow = {
   reference?: string | null;
 };
 
+type MovementLink = { label: string; href: string | null; invoice?: InvoiceRef };
+
+type PreviewTarget = { invoice: InvoiceRef; movementAmount: number };
+
+/** Botón «ver» de una factura: abre la vista rápida sin salir de la tabla. */
+function ViewInvoiceButton({ invoice, label, onView }: { invoice: InvoiceRef; label: string; onView: (invoice: InvoiceRef) => void }) {
+  return (
+    <button
+      className="inline-flex items-center gap-1 text-left text-link hover:underline"
+      data-testid="view-invoice"
+      onClick={() => onView(invoice)}
+      title={`Ver la factura ${invoice.number} sin salir de aquí`}
+      type="button"
+    >
+      <Eye aria-hidden="true" className="size-3.5 shrink-0" />
+      {label}
+    </button>
+  );
+}
+
 /** Conciliación de las filas visibles (propuestas de los pendientes y vínculos de los conciliados). */
 export type BankTransactionsReconciliation = {
   suggestions: Record<string, WorkbenchSuggestion[]>;
-  links: Record<string, Array<{ label: string; href: string | null }>>;
+  links: Record<string, MovementLink[]>;
   options: ReconciliationOptions | null;
 };
 
@@ -73,10 +97,11 @@ type BankTransactionsListProps = {
 type Actions = ReturnType<typeof useReconciliationActions>;
 
 /** «Corresponde a»: la factura encontrada con «Confirmar», o elegirla a mano; en los conciliados, a qué se vinculó. */
-function ReconciliationCell({ actions, canAct, links, row, suggestions }: {
+function ReconciliationCell({ actions, canAct, links, onView, row, suggestions }: {
   actions: Actions;
   canAct: boolean;
-  links: Array<{ label: string; href: string | null }>;
+  links: MovementLink[];
+  onView: (invoice: InvoiceRef) => void;
   row: BankTransactionRow;
   suggestions: WorkbenchSuggestion[];
 }) {
@@ -86,7 +111,13 @@ function ReconciliationCell({ actions, canAct, links, row, suggestions }: {
       <ul className="text-sm" data-testid="movement-links">
         {links.map((link, index) => (
           <li key={`${link.label}-${index}`}>
-            {link.href ? <Link className="text-link hover:underline" href={link.href}>{link.label}</Link> : link.label}
+            {link.invoice ? (
+              <ViewInvoiceButton invoice={link.invoice} label={link.label} onView={onView} />
+            ) : link.href ? (
+              <Link className="text-link hover:underline" href={link.href}>{link.label}</Link>
+            ) : (
+              link.label
+            )}
           </li>
         ))}
       </ul>
@@ -103,6 +134,18 @@ function ReconciliationCell({ actions, canAct, links, row, suggestions }: {
             {best.confidence === "baja" ? "¿Es esta?" : "Encontrada"}
           </span>
           <p className="font-medium leading-tight">{capitalize(best.title)}</p>
+          {best.invoices?.length ? (
+            <div className="flex flex-wrap gap-x-3 text-sm">
+              {best.invoices.map((invoice) => (
+                <ViewInvoiceButton
+                  invoice={invoice}
+                  key={invoice.id}
+                  label={best.invoices && best.invoices.length > 1 ? `Ver ${invoice.number}` : "Ver factura"}
+                  onView={onView}
+                />
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">Sin identificar</p>
@@ -126,7 +169,14 @@ function ReconciliationCell({ actions, canAct, links, row, suggestions }: {
           <ul className="mt-1 space-y-1">
             {others.map((suggestion) => (
               <li className="flex flex-wrap items-center justify-between gap-2" key={suggestion.key}>
-                <span className="min-w-0" title={suggestion.detail}>{capitalize(suggestion.title)}</span>
+                <span className="min-w-0" title={suggestion.detail}>
+                  {capitalize(suggestion.title)}
+                  {suggestion.invoices?.map((invoice) => (
+                    <span className="ml-2 inline-block text-xs" key={invoice.id}>
+                      <ViewInvoiceButton invoice={invoice} label={suggestion.invoices && suggestion.invoices.length > 1 ? invoice.number : "Ver"} onView={onView} />
+                    </span>
+                  ))}
+                </span>
                 <Button disabled={busy} onClick={() => void actions.accept(movement, suggestion)} size="sm" type="button" variant="outline">Usar esta</Button>
               </li>
             ))}
@@ -147,6 +197,7 @@ export function BankTransactionsList({
   server,
 }: BankTransactionsListProps) {
   const actions = useReconciliationActions(currencyCode, reconciliation?.options ?? null);
+  const [previewing, setPreviewing] = useState<PreviewTarget | null>(null);
   const canAct = canManage && Boolean(reconciliation?.options);
   const suggestionsOf = (row: BankTransactionRow) => reconciliation?.suggestions[row.id] ?? [];
   const linksOf = (row: BankTransactionRow) => reconciliation?.links[row.id] ?? [];
@@ -155,7 +206,14 @@ export function BankTransactionsList({
     .map((row) => row.id);
 
   const reconciliationCell = (row: BankTransactionRow) => (
-    <ReconciliationCell actions={actions} canAct={canAct} links={linksOf(row)} row={row} suggestions={suggestionsOf(row)} />
+    <ReconciliationCell
+      actions={actions}
+      canAct={canAct}
+      links={linksOf(row)}
+      onView={(invoice) => setPreviewing({ invoice, movementAmount: Number(row.amount) })}
+      row={row}
+      suggestions={suggestionsOf(row)}
+    />
   );
 
   const columns: ResourceListColumn<BankTransactionRow>[] = [
@@ -288,6 +346,14 @@ export function BankTransactionsList({
         ].filter((filter) => !hiddenFilters?.includes(filter.key))}
       />
       {actions.dialogs}
+      {previewing ? (
+        <InvoicePreviewDialog
+          currencyCode={currencyCode}
+          invoice={previewing.invoice}
+          movementAmount={previewing.movementAmount}
+          onClose={() => setPreviewing(null)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -21,7 +21,12 @@ export type WorkbenchSuggestion = {
   safe: boolean;
   ruleId?: string;
   allocations: AllocationInput[];
+  /** Facturas a las que apunta la propuesta, para verlas antes de confirmar. */
+  invoices?: InvoiceRef[];
 };
+
+/** Factura que se puede abrir en la vista rápida. */
+export type InvoiceRef = { kind: "customer" | "supplier"; id: string; number: string };
 
 /** Movimiento pendiente sobre el que se puede actuar (confirmar, elegir factura o asignar a cuenta). */
 export type ReconcilableMovement = {

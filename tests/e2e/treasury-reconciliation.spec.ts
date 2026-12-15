@@ -15,6 +15,11 @@ test("importar extracto, asignar una comisión a cuenta, deshacer y ver la previ
     iban: "ES91 2100 0418 4502 0005 1332",
   });
 
+  // Una factura emitida por el mismo importe que la transferencia del extracto (1.000 + 21 % IVA).
+  const customer = await postJson<{ id: string }>(page, "/api/customers", { name: "Cliente conciliación", taxId: "B12345674", address: "Calle Mayor 1", postalCode: "28013", city: "Madrid", province: "Madrid", countryCode: "ES" });
+  const issueDay = new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10);
+  const invoice = await postJson<{ id: string; number: string }>(page, "/api/invoices", { customerId: customer.id, issueDate: issueDay, lines: [{ description: "Servicio de consultoría", quantity: 1, unitPrice: 1000, taxRate: 21 }] });
+
   const today = new Date();
   const day = (offset: number) => {
     const date = new Date(today.getTime() - offset * 86_400_000);
@@ -57,6 +62,18 @@ test("importar extracto, asignar una comisión a cuenta, deshacer y ver la previ
   await expect(picker).toContainText("No hay facturas de proveedores pendientes");
   await expect(picker.getByTestId("invoice-picker-submit")).toBeDisabled();
   await picker.getByRole("button", { name: "Cancelar" }).click();
+
+  // La factura encontrada se puede ver sin salir de la tabla.
+  const transfer = movements.filter({ hasText: "TRANSFERENCIA RECIBIDA CLIENTE" });
+  await expect(transfer.getByTestId("movement-suggestion")).toContainText(invoice.number);
+  await transfer.getByTestId("view-invoice").first().click();
+  const preview = page.getByTestId("invoice-preview");
+  await expect(preview).toContainText("Cliente conciliación");
+  await expect(preview).toContainText("Servicio de consultoría");
+  await expect(preview).toContainText("Cuadra");
+  await expect(preview.locator("canvas")).toBeVisible({ timeout: 20_000 });
+  await preview.getByRole("button", { name: "Cerrar", exact: true }).click();
+  await expect(preview).toBeHidden();
 
   const fee = movements.filter({ hasText: "COMISION MANTENIMIENTO CUENTA" });
   await fee.getByRole("button", { name: "No es una factura…" }).click();

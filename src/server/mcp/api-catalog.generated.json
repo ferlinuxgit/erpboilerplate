@@ -4510,6 +4510,19 @@
  },
  {
   "method": "GET",
+  "path": "/api/treasury/invoice-preview",
+  "area": "treasury",
+  "summary": "Resumen de una factura (cliente o proveedor) para comprobarla sin salir de la conciliación.",
+  "permissions": [
+   "treasury.read"
+  ],
+  "query": [
+   "kind",
+   "id"
+  ]
+ },
+ {
+  "method": "GET",
   "path": "/api/treasury/reconcile",
   "area": "treasury",
   "summary": "",
