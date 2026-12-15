@@ -47,8 +47,17 @@ test("importar extracto, asignar una comisión a cuenta, deshacer y ver la previ
   const movements = page.getByTestId("workbench-movement");
   await expect(movements).toHaveCount(3);
 
+  // Sin factura detectada: «Elegir factura» abre el selector (aquí no hay facturas de proveedor pendientes).
+  const tgss = movements.filter({ hasText: "RECIBO TGSS AUTONOMOS" });
+  await expect(tgss).toContainText("No hemos encontrado la factura.");
+  await tgss.getByRole("button", { name: "Elegir factura" }).click();
+  const picker = page.getByRole("dialog", { name: "¿Qué factura has pagado?" });
+  await expect(picker).toContainText("No hay facturas de proveedores pendientes");
+  await expect(picker.getByTestId("invoice-picker-submit")).toBeDisabled();
+  await picker.getByRole("button", { name: "Cancelar" }).click();
+
   const fee = movements.filter({ hasText: "COMISION MANTENIMIENTO CUENTA" });
-  await fee.getByRole("button", { name: "Asignar a cuenta o traspaso…" }).click();
+  await fee.getByRole("button", { name: "No es una factura…" }).click();
   const dialog = page.getByRole("dialog", { name: "Asignar a cuenta o traspaso" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Comisión bancaria" }).click();

@@ -6,13 +6,12 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { AssignAccountDialog, type TransferAccountOption } from "@/components/treasury/assign-account-dialog";
-import { PENDING_ACCOUNT_EXPLANATION } from "@/components/treasury/movement-status";
+import { InvoicePickerDialog } from "@/components/treasury/invoice-picker-dialog";
 import { acceptSafeReconciliations, applyReconciliation } from "@/components/treasury/reconciliation-api";
 import { SplitAllocationDialog, type AccountOption, type InvoiceOption } from "@/components/treasury/split-allocation-dialog";
 import { undoReconciliationRequest } from "@/components/treasury/undo-reconciliation-button";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState, InlineAlert } from "@/components/ui/page";
-import { StatusBadge } from "@/components/ui/status-badge";
 import type { AllocationInput } from "@/lib/bank-import/allocations";
 import { formatDate, formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -53,22 +52,28 @@ type Props = {
   canWrite: boolean;
   focusId?: string | null;
   truncated: boolean;
+  /** Se muestra el banco de cada movimiento (hay varias cuentas y no se filtra por una). */
+  showBank?: boolean;
 };
-
-const confidenceTone = { alta: "success", media: "info", baja: "neutral" } as const;
-const confidenceLabel = { alta: "Confianza alta", media: "Confianza media", baja: "Confianza baja" } as const;
 
 function describeResult(created: string[]) {
   return created.length ? `Registrado: ${created.join(", ")}.` : "El banco y las facturas ya cuadran.";
 }
 
+/** Primera letra en mayúscula («factura F-1» → «Factura F-1»). */
+function capitalize(text: string) {
+  return text ? text[0].toLocaleUpperCase("es") + text.slice(1) : text;
+}
+
 /**
- * Mesa de conciliación: cada movimiento pendiente con sus propuestas. Nada se aplica sin que el
- * usuario lo acepte (una a una o "todas las seguras") y todo se puede deshacer desde el aviso.
+ * Conciliación en una lista: cada movimiento del banco con la factura (o cuenta) que hemos
+ * encontrado y un botón para confirmarla; si no hay nada, «Elegir factura» abre un selector
+ * sencillo. Nada se aplica sin confirmar y todo se puede deshacer desde el aviso.
  */
-export function ReconciliationWorkbench({ accounts, canWrite, currencyCode, customerInvoices, feeAccountId = null, focusId, movements, supplierInvoices, transferAccounts = [], truncated }: Props) {
+export function ReconciliationWorkbench({ accounts, canWrite, currencyCode, customerInvoices, feeAccountId = null, focusId, movements, showBank = false, supplierInvoices, transferAccounts = [], truncated }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
+  const [pickFor, setPickFor] = useState<WorkbenchMovementRow | null>(null);
   const [splitFor, setSplitFor] = useState<WorkbenchMovementRow | null>(null);
   const [assignFor, setAssignFor] = useState<WorkbenchMovementRow | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +105,7 @@ export function ReconciliationWorkbench({ accounts, canWrite, currencyCode, cust
     setError(null);
     try {
       const result = await applyReconciliation({ transactionId: movement.id, allocations: suggestion.allocations, ruleId: suggestion.ruleId ?? null });
-      notifyApplied(movement.id, `Conciliado: ${suggestion.title}`, describeResult(result.createdPayments));
+      notifyApplied(movement.id, `Conciliado: ${capitalize(suggestion.title)}`, describeResult(result.createdPayments));
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "No se pudo conciliar el movimiento.");
@@ -116,110 +121,131 @@ export function ReconciliationWorkbench({ accounts, canWrite, currencyCode, cust
       const result = await acceptSafeReconciliations(safeIds);
       const applied = result.applied.map((entry) => entry.transactionId);
       toast.success(`${applied.length} ${applied.length === 1 ? "movimiento conciliado" : "movimientos conciliados"}.`, {
-        description: result.skipped.length ? `${result.skipped.length} no se pudieron aplicar: ${result.skipped[0].reason}` : "Solo se han aplicado las propuestas seguras.",
+        description: result.skipped.length ? `${result.skipped.length} no se pudieron aplicar: ${result.skipped[0].reason}` : undefined,
         action: applied.length ? { label: "Deshacer todo", onClick: () => void undo(applied) } : undefined,
         duration: 15_000,
       });
       router.refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudieron aplicar las propuestas.");
+      setError(caught instanceof Error ? caught.message : "No se pudieron confirmar los movimientos.");
     } finally {
       setBusy(null);
     }
   }
 
+  if (movements.length === 0) {
+    return (
+      <EmptyState
+        title="Todo conciliado"
+        description="No quedan movimientos del banco por revisar."
+        action={<Link className={buttonVariants({ size: "sm" })} href="/treasury/import">Importar extracto</Link>}
+      />
+    );
+  }
+
   return (
     <div className="space-y-3" data-testid="reconciliation-workbench">
-      <div className="flex flex-wrap items-center gap-2">
-        {canWrite ? (
-          <Button data-testid="accept-safe-suggestions" disabled={safeIds.length === 0 || busy !== null} onClick={() => void acceptAllSafe()} type="button">
-            {busy === "bulk" ? "Aplicando…" : `Aceptar todas las seguras (${safeIds.length})`}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm">
+          <strong>{movements.length}{truncated ? "+" : ""}</strong> {movements.length === 1 ? "movimiento por revisar" : "movimientos por revisar"}
+          {safeIds.length ? <> · <strong>{safeIds.length}</strong> con factura encontrada</> : null}
+        </p>
+        {canWrite && safeIds.length > 1 ? (
+          <Button data-testid="accept-safe-suggestions" disabled={busy !== null} onClick={() => void acceptAllSafe()} type="button">
+            {busy === "bulk" ? "Confirmando…" : `Confirmar las ${safeIds.length} encontradas`}
           </Button>
         ) : null}
-        <Link className={buttonVariants({ variant: "outline" })} href="/treasury/import">Importar extracto</Link>
-        <Link className={buttonVariants({ variant: "outline" })} href="/treasury/rules">Reglas de conciliación</Link>
-        <p className="text-xs text-muted-foreground">Las propuestas seguras tienen confianza alta y ninguna alternativa parecida. Todo se puede deshacer.</p>
       </div>
-
-      <details className="border border-window-dark-shadow bg-window-panel p-2 text-sm">
-        <summary className="cursor-pointer font-bold">¿Qué es «Pendiente de identificar»?</summary>
-        <p className="mt-1 text-muted-foreground">{PENDING_ACCOUNT_EXPLANATION}</p>
-      </details>
 
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
 
-      {movements.length === 0 ? (
-        <EmptyState
-          title="Todo conciliado"
-          description="No quedan movimientos pendientes de identificar. Importa el siguiente extracto cuando lo tengas."
-          action={<Link className={buttonVariants({ size: "sm" })} href="/treasury/import">Importar extracto</Link>}
-        />
-      ) : (
-        <ol className="space-y-2">
-          {movements.map((movement) => {
-            const isDeposit = movement.amount >= 0;
-            return (
-              <li
-                className={cn(
-                  "border border-window-dark-shadow bg-card p-2 shadow-raised",
-                  focusId === movement.id && "ring-2 ring-focus",
-                )}
-                data-testid="workbench-movement"
-                id={`movement-${movement.id}`}
-                key={movement.id}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs text-muted-foreground">{formatDate(movement.postedAt)} · {movement.bankName}</p>
-                    <p className="font-medium break-words">{movement.description}</p>
-                    {movement.reference ? <p className="text-xs text-muted-foreground">Ref. {movement.reference}</p> : null}
-                  </div>
-                  <p className={cn("font-mono text-base font-bold tabular-nums", isDeposit ? "text-success" : "text-foreground")}>
-                    {formatMoney(movement.amount, currencyCode)}
-                  </p>
+      <ol className="space-y-2">
+        {movements.map((movement) => {
+          const isDeposit = movement.amount >= 0;
+          const [best, ...others] = movement.suggestions;
+          const working = busy === movement.id;
+          return (
+            <li
+              className={cn("border border-window-dark-shadow bg-card p-3 shadow-raised", focusId === movement.id && "ring-2 ring-focus")}
+              data-testid="workbench-movement"
+              id={`movement-${movement.id}`}
+              key={movement.id}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground">{formatDate(movement.postedAt)}{showBank ? ` · ${movement.bankName}` : ""}</p>
+                  <p className="font-medium break-words">{movement.description}</p>
                 </div>
+                <p className={cn("shrink-0 font-mono text-lg font-bold tabular-nums", isDeposit ? "text-success" : "text-foreground")}>
+                  {isDeposit ? "+" : ""}{formatMoney(movement.amount, currencyCode)}
+                </p>
+              </div>
 
-                {movement.suggestions.length ? (
-                  <ul aria-label="Propuestas" className="mt-2 space-y-1">
-                    {movement.suggestions.map((suggestion, index) => (
-                      <li className="flex flex-wrap items-center gap-2 border border-dashed border-window-shadow p-1.5" data-testid="workbench-suggestion" key={suggestion.key}>
-                        <div className="min-w-0 flex-1">
-                          <p className="flex flex-wrap items-center gap-1 text-sm font-medium">
-                            {suggestion.title}
-                            <StatusBadge tone={confidenceTone[suggestion.confidence]}>{confidenceLabel[suggestion.confidence]}</StatusBadge>
-                            {suggestion.safe ? <StatusBadge tone="success">Segura</StatusBadge> : null}
-                          </p>
-                          <p className="text-xs text-muted-foreground">{suggestion.detail}</p>
-                        </div>
-                        {canWrite ? (
-                          <Button disabled={busy !== null} onClick={() => void accept(movement, suggestion)} size="sm" type="button" variant={index === 0 ? "default" : "outline"}>
-                            {busy === movement.id ? "Aplicando…" : "Aceptar"}
-                          </Button>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    Sin propuestas. {isDeposit ? "Busca la factura que te pagan" : "Busca la factura que pagas"} o asígnalo a una cuenta (comisiones, cuotas, impuestos…).
-                  </p>
-                )}
+              {best ? (
+                <div className="mt-2 border-l-4 border-success bg-window-panel p-2" data-testid="workbench-suggestion">
+                  <p className="text-xs font-bold uppercase tracking-wide text-success">{best.confidence === "baja" ? "Posible coincidencia" : "Encontrado"}</p>
+                  <p className="font-medium">{capitalize(best.title)}</p>
+                  <p className="text-xs text-muted-foreground">{best.detail}</p>
+                  {canWrite ? (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button disabled={busy !== null} onClick={() => void accept(movement, best)} size="sm" type="button">
+                        {working ? "Confirmando…" : "Confirmar"}
+                      </Button>
+                      <Button disabled={busy !== null} onClick={() => setPickFor(movement)} size="sm" type="button" variant="outline">Elegir otra factura</Button>
+                      <Button disabled={busy !== null} onClick={() => setAssignFor(movement)} size="sm" type="button" variant="ghost">No es una factura…</Button>
+                    </div>
+                  ) : null}
+                  {others.length && canWrite ? (
+                    <details className="mt-2 text-sm">
+                      <summary className="cursor-pointer text-xs text-muted-foreground">Otras posibilidades ({others.length})</summary>
+                      <ul className="mt-1 space-y-1">
+                        {others.map((suggestion) => (
+                          <li className="flex flex-wrap items-center justify-between gap-2" key={suggestion.key}>
+                            <span className="min-w-0">
+                              <span className="block">{capitalize(suggestion.title)}</span>
+                              <span className="block text-xs text-muted-foreground">{suggestion.detail}</span>
+                            </span>
+                            <Button disabled={busy !== null} onClick={() => void accept(movement, suggestion)} size="sm" type="button" variant="outline">Usar esta</Button>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <p className="mr-auto text-sm text-muted-foreground">No hemos encontrado la factura.</p>
+                  {canWrite ? (
+                    <>
+                      <Button disabled={busy !== null} onClick={() => setPickFor(movement)} size="sm" type="button">Elegir factura</Button>
+                      <Button disabled={busy !== null} onClick={() => setAssignFor(movement)} size="sm" type="button" variant="outline">No es una factura…</Button>
+                    </>
+                  ) : null}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {truncated ? <p className="text-xs text-muted-foreground">Se muestran los 100 movimientos más antiguos. Concílialos para ver los siguientes.</p> : null}
 
-                {canWrite ? (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    <Button disabled={busy !== null} onClick={() => setSplitFor(movement)} size="sm" type="button" variant="outline">
-                      {isDeposit ? "Elegir facturas cobradas…" : "Elegir facturas pagadas…"}
-                    </Button>
-                    <Button disabled={busy !== null} onClick={() => setAssignFor(movement)} size="sm" type="button" variant="outline">Asignar a cuenta o traspaso…</Button>
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ol>
-      )}
-      {truncated ? <p className="text-xs text-muted-foreground">Se muestran los 100 movimientos pendientes más antiguos. Concílialos para ver los siguientes.</p> : null}
-
+      {pickFor ? (
+        <InvoicePickerDialog
+          currencyCode={currencyCode}
+          feeAccountId={feeAccountId}
+          invoices={pickFor.amount >= 0 ? customerInvoices : supplierInvoices}
+          movement={pickFor}
+          onAdvanced={() => { setSplitFor(pickFor); setPickFor(null); }}
+          onClose={() => setPickFor(null)}
+          onSubmit={async (allocations, invoice) => {
+            const result = await applyReconciliation({ transactionId: pickFor.id, allocations });
+            notifyApplied(pickFor.id, `Conciliado con ${invoice.number}.`, describeResult(result.createdPayments));
+            setPickFor(null);
+            router.refresh();
+          }}
+          open
+        />
+      ) : null}
       {splitFor ? (
         <SplitAllocationDialog
           accounts={accounts}
@@ -250,7 +276,7 @@ export function ReconciliationWorkbench({ accounts, canWrite, currencyCode, cust
               allocations: [{ type: "ACCOUNT", targetId: accountId, amount: Math.abs(assignFor.amount) }],
               remember,
             });
-            notifyApplied(assignFor.id, "Asignado a cuenta.", remember ? "Regla guardada: la próxima vez te lo propondremos." : "Ya no está pendiente de identificar.");
+            notifyApplied(assignFor.id, "Asignado a cuenta.", remember ? "Regla guardada: la próxima vez te lo propondremos." : "Ya no está pendiente.");
             setAssignFor(null);
             router.refresh();
           }}
