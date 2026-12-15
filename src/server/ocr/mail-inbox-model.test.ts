@@ -41,10 +41,36 @@ describe("mail inbox attachments", () => {
   });
 
   it("takes at most 10 documents per email", () => {
-    const many = Array.from({ length: 12 }, (_, index) => ({ filename: `f${index}.pdf`, contentType: "application/pdf", content: Buffer.from("%PDF") }));
+    const many = Array.from({ length: 12 }, (_, index) => ({ filename: `f${index}.pdf`, contentType: "application/pdf", content: Buffer.from(`%PDF ${index}`) }));
     const result = selectInvoiceAttachments(many);
     expect(result.accepted).toHaveLength(10);
     expect(result.skipped).toHaveLength(2);
+  });
+
+  it("skips the payment receipt sent together with its invoice (Stripe: Invoice + Receipt)", () => {
+    const result = selectInvoiceAttachments([
+      { filename: "Invoice-2C9D1E7A-0003.pdf", contentType: "application/pdf", content: Buffer.from("%PDF factura") },
+      { filename: "Receipt-2194-3307.pdf", contentType: "application/pdf", content: Buffer.from("%PDF recibo") },
+    ]);
+    expect(result.accepted.map((attachment) => attachment.fileName)).toEqual(["Invoice-2C9D1E7A-0003.pdf"]);
+    expect(result.skipped).toEqual([{ fileName: "Receipt-2194-3307.pdf", reason: "justificante de pago de la factura adjunta" }]);
+  });
+
+  it("keeps a receipt when it is the only document (it may be the only proof of the expense)", () => {
+    const result = selectInvoiceAttachments([
+      { filename: "Receipt-2194-3307.pdf", contentType: "application/pdf", content: Buffer.from("%PDF recibo") },
+      { filename: "recibo-luz.pdf", contentType: "application/pdf", content: Buffer.from("%PDF luz") },
+    ]);
+    expect(result.accepted).toHaveLength(2);
+  });
+
+  it("skips the same file attached twice", () => {
+    const result = selectInvoiceAttachments([
+      { filename: "factura.pdf", contentType: "application/pdf", content: Buffer.from("%PDF igual") },
+      { filename: "factura (1).pdf", contentType: "application/pdf", content: Buffer.from("%PDF igual") },
+    ]);
+    expect(result.accepted.map((attachment) => attachment.fileName)).toEqual(["factura.pdf"]);
+    expect(result.skipped[0]).toMatchObject({ fileName: "factura (1).pdf", reason: "archivo repetido en el mismo correo" });
   });
 });
 

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /**
  * Reglas del buzón de facturas (sin red ni base de datos): qué remitentes se aceptan y qué adjuntos
  * de un correo son facturas que leer.
@@ -51,24 +53,44 @@ export function invoiceContentType(attachment: Pick<MailAttachmentInput, "filena
   return EXTENSION_TYPES[extension] ?? null;
 }
 
+/** Nombre de archivo de una factura (Invoice-1234.pdf, factura_F23.pdf, Rechnung…). */
+const INVOICE_NAME = /(factura|invoice|fra[-_ .]|rechnung|facture|fattura)/i;
+/** Nombre de un justificante de pago (Receipt-5678.pdf, recibo, justificante…), que repite la factura. */
+const RECEIPT_NAME = /(receipt|recibo|justificante|comprobante|payment[-_ ]?confirmation|quittung|re[cç]u|ricevuta)/i;
+
+function isReceiptName(fileName: string) {
+  return RECEIPT_NAME.test(fileName) && !INVOICE_NAME.test(fileName);
+}
+
 /**
  * Adjuntos que son facturas: PDF e imágenes (PNG, JPG, WEBP) de hasta 12 MB. Se descartan las
- * imágenes diminutas (logos, firmas) y se toman como mucho 10 por correo. Devuelve también los
- * descartados con el motivo, para informar.
+ * imágenes diminutas (logos, firmas), los archivos repetidos y, si el correo trae la factura, el
+ * justificante de pago que la acompaña (Stripe, Paddle… envían «Invoice» y «Receipt» juntos y el
+ * recibo duplicaría la misma compra). Como mucho 10 por correo. Devuelve también los descartados
+ * con el motivo, para informar.
  */
 export function selectInvoiceAttachments(attachments: readonly MailAttachmentInput[]) {
   const accepted: InvoiceAttachment[] = [];
   const skipped: Array<{ fileName: string; reason: string }> = [];
-  attachments.forEach((attachment, index) => {
-    const fileName = attachment.filename?.trim() || `adjunto-${index + 1}`;
+  const named = attachments.map((attachment, index) => ({ ...attachment, fileName: attachment.filename?.trim() || `adjunto-${index + 1}` }));
+  const hasInvoice = named.some((attachment) => INVOICE_NAME.test(attachment.fileName) && invoiceContentType(attachment));
+  const seen = new Set<string>();
+  for (const attachment of named) {
+    const { fileName } = attachment;
     const contentType = invoiceContentType(attachment);
     const size = attachment.size ?? attachment.content.byteLength;
+    const fingerprint = createHash("sha256").update(attachment.content).digest("hex");
     if (!contentType) skipped.push({ fileName, reason: "no es PDF ni imagen" });
     else if (size > MAIL_INBOX_MAX_ATTACHMENT_BYTES) skipped.push({ fileName, reason: "supera 12 MB" });
     else if (contentType !== "application/pdf" && size < MAIL_INBOX_MIN_IMAGE_BYTES) skipped.push({ fileName, reason: "imagen demasiado pequeña (logo o firma)" });
+    else if (seen.has(fingerprint)) skipped.push({ fileName, reason: "archivo repetido en el mismo correo" });
+    else if (hasInvoice && isReceiptName(fileName)) skipped.push({ fileName, reason: "justificante de pago de la factura adjunta" });
     else if (accepted.length >= MAIL_INBOX_MAX_ATTACHMENTS_PER_MESSAGE) skipped.push({ fileName, reason: "más de 10 adjuntos en el correo" });
-    else accepted.push({ fileName, contentType, content: attachment.content });
-  });
+    else {
+      seen.add(fingerprint);
+      accepted.push({ fileName, contentType, content: attachment.content });
+    }
+  }
   return { accepted, skipped };
 }
 
