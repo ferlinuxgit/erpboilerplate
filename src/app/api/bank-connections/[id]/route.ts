@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { handleRouteError, invalidJsonResponse, readJsonBody } from "@/lib/http";
 import { requirePermission } from "@/lib/rbac-server";
-import { linkConnectionAccount, revokeBankConnection, startBankConnection, syncBankConnection } from "@/server/bank-connections/service";
+import { assertBankConnectionsAllowed, linkConnectionAccount, revokeBankConnection, startBankConnection, syncBankConnection } from "@/server/bank-connections/service";
 
 const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("sync") }),
@@ -15,6 +15,7 @@ const actionSchema = z.discriminatedUnion("action", [
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { ctx, user } = await requirePermission("treasury.write", "Tu rol no permite gestionar conexiones bancarias.");
+    assertBankConnectionsAllowed(user.email);
     const payload = await readJsonBody(request);
     if (!payload) return invalidJsonResponse();
     const parsed = actionSchema.safeParse(payload);

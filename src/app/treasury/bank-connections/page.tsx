@@ -1,7 +1,7 @@
 import { MailInboxSettings } from "@/components/settings/mail-inbox-settings";
 import { BankConnectionsManager } from "@/components/treasury/bank-connections-manager";
 import { EmptyState, InlineAlert, PageHeader, PageSection, PageShell } from "@/components/ui/page";
-import { bankProviderLabel, getBankConnectionsConfig } from "@/lib/bank-connections-config";
+import { bankProviderLabel, getBankConnectionsConfig, isBankConnectionsEnabledFor } from "@/lib/bank-connections-config";
 import { requireContext } from "@/lib/current-context";
 import { can } from "@/lib/rbac";
 import { listBankConnections } from "@/server/bank-connections/service";
@@ -20,7 +20,7 @@ export default async function BankConnectionsPage({ searchParams }: { searchPara
   const params = await searchParams;
   const result = typeof params.result === "string" ? resultMessages[params.result] : undefined;
   const config = getBankConnectionsConfig();
-  const enabled = config !== null;
+  const enabled = config !== null && isBankConnectionsEnabledFor(ctx.user.email);
   const canManageInbox = can(ctx.membership.role, "settings.manage");
   const [connections, accounts, statementInbox] = await Promise.all([
     enabled ? listBankConnections(ctx.company.id) : Promise.resolve([]),
@@ -49,7 +49,9 @@ export default async function BankConnectionsPage({ searchParams }: { searchPara
       {!enabled ? (
         <EmptyState
           title="Conexión automática no disponible"
-          description="El administrador del servidor debe configurar las credenciales de Enable Banking (ENABLE_BANKING_APPLICATION_ID y ENABLE_BANKING_PRIVATE_KEY). Mientras tanto puedes recibir los extractos Norma 43 por correo (abajo) o importarlos desde «Importar extracto»."
+          description={config
+            ? "La conexión automática con el banco estará disponible próximamente. Mientras tanto puedes recibir los extractos Norma 43 por correo (abajo) o importarlos desde «Importar extracto»."
+            : "El administrador del servidor debe configurar las credenciales de Enable Banking (ENABLE_BANKING_APPLICATION_ID y ENABLE_BANKING_PRIVATE_KEY). Mientras tanto puedes recibir los extractos Norma 43 por correo (abajo) o importarlos desde «Importar extracto»."}
         />
       ) : (
         <PageSection title="Bancos conectados" description="Estado del permiso, última sincronización y cuenta de destino de cada cuenta del banco.">

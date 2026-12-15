@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 
 import { bankAccount, bankConnection, bankConnectionAccount, bankTransaction, company, membership } from "@/db/schema";
-import { getBankConnectionsConfig, type BankConnectionsConfig, type BankProviderId } from "@/lib/bank-connections-config";
+import { getBankConnectionsConfig, isBankConnectionsEnabledFor, type BankConnectionsConfig, type BankProviderId } from "@/lib/bank-connections-config";
 import { normalizeIban } from "@/lib/bank-import/iban";
 import type { ImportedMovement } from "@/lib/bank-import/types";
 import { db } from "@/lib/db";
@@ -48,6 +48,13 @@ function requireConfig(): BankConnectionsConfig {
   const config = getBankConnectionsConfig();
   if (!config) throw new AccountingRuleError(409, "BANK_CONNECTIONS_DISABLED", "La conexión bancaria automática no está activada en este servidor.");
   return config;
+}
+
+/** Rechaza a los usuarios fuera de BANK_CONNECTIONS_ALLOWED_EMAILS (o con la conexión sin configurar). */
+export function assertBankConnectionsAllowed(email: string | null | undefined) {
+  if (!isBankConnectionsEnabledFor(email)) {
+    throw new AccountingRuleError(409, "BANK_CONNECTIONS_DISABLED", "La conexión bancaria automática no está disponible para tu cuenta.");
+  }
 }
 
 function providerDisabled(): never {

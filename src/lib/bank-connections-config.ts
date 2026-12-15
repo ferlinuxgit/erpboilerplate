@@ -7,6 +7,10 @@
  * funcionalidad queda oculta (se explica cómo activarla). Las conexiones nuevas usan Enable Banking
  * si está configurado (o el que fije BANK_CONNECTIONS_PROVIDER); cada conexión existente sigue con
  * el proveedor con el que se creó.
+ *
+ * BANK_CONNECTIONS_ALLOWED_EMAILS (correos separados por comas) limita la conexión PSD2 a esos
+ * usuarios, p. ej. mientras el agregador está en modo restringido (solo cuentas propias vinculadas).
+ * Vacío = disponible para todos.
  */
 
 export const GOCARDLESS_DEFAULT_BASE_URL = "https://bankaccountdata.gocardless.com/api/v2";
@@ -27,7 +31,14 @@ export type BankConnectionsConfig = {
   encryptionSecret: string;
   appUrl: string;
   syncIntervalHours: number;
+  /** Usuarios (correo en minúsculas) que pueden usar la conexión; null = todos. */
+  allowedEmails: string[] | null;
 };
+
+export function parseAllowedEmails(raw: string | undefined) {
+  const emails = (raw ?? "").split(/[\s,;]+/).map((entry) => entry.trim().toLowerCase()).filter((entry) => entry.includes("@"));
+  return emails.length > 0 ? [...new Set(emails)] : null;
+}
 
 export function bankSyncIntervalHours(env: Record<string, string | undefined> = process.env) {
   const value = Number(env.BANK_SYNC_INTERVAL_HOURS ?? DEFAULT_BANK_SYNC_INTERVAL_HOURS);
@@ -82,11 +93,19 @@ export function getBankConnectionsConfig(env: Record<string, string | undefined>
     encryptionSecret,
     appUrl: (env.APP_URL?.trim() || "http://localhost:3000").replace(/\/+$/, ""),
     syncIntervalHours: bankSyncIntervalHours(env),
+    allowedEmails: parseAllowedEmails(env.BANK_CONNECTIONS_ALLOWED_EMAILS),
   };
 }
 
 export function isBankConnectionsEnabled(env: Record<string, string | undefined> = process.env) {
   return getBankConnectionsConfig(env) !== null;
+}
+
+/** ¿Puede este usuario usar la conexión PSD2? (configurada y, si hay lista, con su correo en ella). */
+export function isBankConnectionsEnabledFor(email: string | null | undefined, env: Record<string, string | undefined> = process.env) {
+  const config = getBankConnectionsConfig(env);
+  if (!config) return false;
+  return config.allowedEmails === null || Boolean(email && config.allowedEmails.includes(email.trim().toLowerCase()));
 }
 
 /** Nombre del agregador para los textos de la pantalla. */

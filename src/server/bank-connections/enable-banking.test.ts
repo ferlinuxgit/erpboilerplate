@@ -2,7 +2,7 @@ import { createVerify, generateKeyPairSync } from "node:crypto";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { getBankConnectionsConfig, readPrivateKey } from "@/lib/bank-connections-config";
+import { getBankConnectionsConfig, isBankConnectionsEnabledFor, readPrivateKey } from "@/lib/bank-connections-config";
 import { EnableBankingClient, EnableBankingError, signEnableBankingJwt } from "@/server/bank-connections/enable-banking";
 import { mapEnableBankingTransactions } from "@/server/bank-connections/mapping";
 
@@ -129,5 +129,16 @@ describe("provider configuration", () => {
     expect(both?.enableBanking).toMatchObject({ applicationId: "app", baseUrl: "https://api.enablebanking.com" });
     expect(getBankConnectionsConfig({ ...base, GOCARDLESS_SECRET_ID: "id", GOCARDLESS_SECRET_KEY: "key", ENABLE_BANKING_APPLICATION_ID: "app", ENABLE_BANKING_PRIVATE_KEY: escaped, BANK_CONNECTIONS_PROVIDER: "gocardless" })?.defaultProvider).toBe("GOCARDLESS");
     expect(getBankConnectionsConfig({ ...base, ENABLE_BANKING_APPLICATION_ID: "app" })).toBeNull();
+  });
+
+  it("limits the connection to the allowed emails when a list is configured", () => {
+    const env = { JWT_SECRET: "x".repeat(32), GOCARDLESS_SECRET_ID: "id", GOCARDLESS_SECRET_KEY: "key" };
+    expect(isBankConnectionsEnabledFor("cualquiera@empresa.es", env)).toBe(true);
+    const limited = { ...env, BANK_CONNECTIONS_ALLOWED_EMAILS: " Yo@Correo.es, otro@correo.es " };
+    expect(isBankConnectionsEnabledFor("yo@correo.es", limited)).toBe(true);
+    expect(isBankConnectionsEnabledFor("YO@correo.es", limited)).toBe(true);
+    expect(isBankConnectionsEnabledFor("cualquiera@empresa.es", limited)).toBe(false);
+    expect(isBankConnectionsEnabledFor(null, limited)).toBe(false);
+    expect(isBankConnectionsEnabledFor("yo@correo.es", { BANK_CONNECTIONS_ALLOWED_EMAILS: "yo@correo.es" })).toBe(false);
   });
 });

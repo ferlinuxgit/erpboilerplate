@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { isHttpError } from "@/lib/http";
 import { logger } from "@/lib/logger";
 import { requirePermission } from "@/lib/rbac-server";
-import { completeBankConnection } from "@/server/bank-connections/service";
+import { assertBankConnectionsAllowed, completeBankConnection } from "@/server/bank-connections/service";
 
 /**
  * Vuelta desde la web del banco tras dar (o denegar) el permiso PSD2. GoCardless añade
@@ -20,6 +20,7 @@ export async function GET(request: Request) {
   }
   try {
     const { ctx, user } = await requirePermission("treasury.write");
+    assertBankConnectionsAllowed(user.email);
     const result = await completeBankConnection(
       { companyId: ctx.company.id, tenantId: ctx.tenant.id, actorUserId: user.id },
       { reference, code: url.searchParams.get("code"), error: url.searchParams.get("error") },
