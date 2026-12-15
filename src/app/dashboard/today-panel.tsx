@@ -88,7 +88,7 @@ export function TodayPanel({ bankingEnabled = true, finance, currencyCode }: { b
       ) : null}
 
       {bankingEnabled && finance.unreconciledMovements > 0 ? (
-        <Link className="flex items-start justify-between gap-2 border border-window-shadow p-2.5 hover:bg-window-highlight" href="/treasury/reconciliation">
+        <Link className="flex items-start justify-between gap-2 border border-window-shadow p-2.5 hover:bg-window-highlight" href="/treasury/bank-transactions?reconciliation=PENDING">
           <span>
             <span className="flex items-center gap-1.5 font-mono text-xs font-bold">
               <Bank aria-hidden="true" className="size-4 text-link" />

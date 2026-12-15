@@ -302,7 +302,9 @@ async function findFeeAccount(companyId: string) {
 }
 
 /** Movimientos pendientes con sus propuestas, más los datos que necesita la mesa (facturas abiertas y cuentas). */
-export async function getReconciliationWorkbench(companyId: string, options: { bankAccountId?: string; limit?: number } = {}) {
+export async function getReconciliationWorkbench(companyId: string, options: { bankAccountId?: string; limit?: number; transactionIds?: string[] } = {}) {
+  // Solo los movimientos pedidos (p. ej. los pendientes de la página visible de la tabla).
+  const onlyIds = options.transactionIds;
   const movements = await db
     .select({
       id: bankTransaction.id,
@@ -319,6 +321,7 @@ export async function getReconciliationWorkbench(companyId: string, options: { b
       eq(bankAccount.companyId, companyId),
       eq(bankTransaction.reconciliationStatus, "PENDING"),
       options.bankAccountId ? eq(bankTransaction.bankAccountId, options.bankAccountId) : undefined,
+      onlyIds ? (onlyIds.length ? inArray(bankTransaction.id, onlyIds) : sql`false`) : undefined,
     ))
     .orderBy(asc(bankTransaction.postedAt), asc(bankTransaction.id))
     .limit(options.limit ?? WORKBENCH_LIMIT);
@@ -693,9 +696,16 @@ export async function autoApplyRules(actor: TreasuryActor, transactionIds: strin
 
 /** Partidas de un movimiento conciliado, para enseñarlas en su ficha. */
 export async function listTransactionAllocations(companyId: string, transactionId: string) {
+  return listAllocationsOf(companyId, [transactionId]);
+}
+
+/** Partidas de varios movimientos conciliados (la página visible de la tabla de movimientos). */
+export async function listAllocationsOf(companyId: string, transactionIds: string[]) {
+  if (transactionIds.length === 0) return [];
   return db
     .select({
       id: bankTransactionAllocation.id,
+      bankTransactionId: bankTransactionAllocation.bankTransactionId,
       kind: bankTransactionAllocation.kind,
       amount: bankTransactionAllocation.amount,
       createdPayment: bankTransactionAllocation.createdPayment,
@@ -715,7 +725,7 @@ export async function listTransactionAllocations(companyId: string, transactionI
     .leftJoin(invoice, eq(invoice.id, payment.invoiceId))
     .leftJoin(supplierPayment, eq(supplierPayment.id, bankTransactionAllocation.supplierPaymentId))
     .leftJoin(supplierInvoice, eq(supplierInvoice.id, supplierPayment.supplierInvoiceId))
-    .where(and(eq(bankTransactionAllocation.companyId, companyId), eq(bankTransactionAllocation.bankTransactionId, transactionId)))
+    .where(and(eq(bankTransactionAllocation.companyId, companyId), inArray(bankTransactionAllocation.bankTransactionId, transactionIds)))
     .orderBy(asc(bankTransactionAllocation.createdAt));
 }
 

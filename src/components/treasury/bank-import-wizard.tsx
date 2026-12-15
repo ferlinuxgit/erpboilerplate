@@ -190,7 +190,7 @@ export function BankImportWizard({ accounts, currencyCode, initialAccountId }: {
           </details>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <Link className={buttonVariants()} href={`/treasury/reconciliation?account=${encodeURIComponent(bankAccountId)}`}>Conciliar ahora</Link>
+          <Link className={buttonVariants()} href={`/treasury/bank-transactions?reconciliation=PENDING&account=${encodeURIComponent(bankAccountId)}`}>Conciliar ahora</Link>
           <Button onClick={() => { setReport(null); setPreview(null); setFile(null); }} type="button" variant="outline">Importar otro extracto</Button>
         </div>
       </div>

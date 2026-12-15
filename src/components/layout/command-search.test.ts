@@ -16,7 +16,7 @@ describe("command palette search", () => {
     ["usuarios", "/settings/team"],
     ["contraseña", "/settings/preferences#cuenta"],
     ["doble factor", "/settings/security"],
-    ["conciliar", "/treasury/reconciliation"],
+    ["conciliar", "/treasury/bank-transactions?reconciliation=PENDING"],
     ["banco", "/treasury"],
     ["gasto", "/expenses/new"],
     ["ticket", "/expenses/new"],
@@ -45,7 +45,7 @@ describe("command palette search", () => {
   it("includes context sub-pages such as reconciliation, tax calendar, chart of accounts, entries, forecast and VERI*FACTU", () => {
     const hrefs = buildNavigationCommands().map((command) => command.href);
     expect(hrefs).toEqual(expect.arrayContaining([
-      "/treasury/reconciliation",
+      "/treasury/bank-transactions",
       "/fiscal/calendar",
       "/accounting/accounts",
       "/accounting/entries",

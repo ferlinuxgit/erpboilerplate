@@ -18,7 +18,7 @@ export default async function BankImportPage({ searchParams }: { searchParams: P
         eyebrow="Tesorería"
         title="Importar extracto bancario"
         description="Sube el fichero que descargas de tu banco (CSV, Excel o Norma 43). Revisarás las columnas antes de importar."
-        backHref="/treasury/reconciliation"
+        backHref="/treasury/bank-transactions"
         backLabel="Volver a la conciliación"
       />
       <PageSection title="Asistente de importación" description="Cada movimiento entra como «pendiente de conciliar» hasta que digas a qué corresponde.">

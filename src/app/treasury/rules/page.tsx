@@ -18,7 +18,7 @@ export default async function ReconciliationRulesPage() {
         eyebrow="Tesorería"
         title="Reglas de conciliación"
         description="Enseña a la aplicación a reconocer tus movimientos habituales: «si el concepto contiene COMISION, es la cuenta 626»."
-        backHref="/treasury/reconciliation"
+        backHref="/treasury/bank-transactions"
         backLabel="Volver a la conciliación"
       />
       <PageSection title="Reglas" description="Se usan como propuestas en la conciliación; las marcadas se aplican solas al importar.">

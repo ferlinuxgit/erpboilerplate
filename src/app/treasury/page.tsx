@@ -36,9 +36,9 @@ const areas = [
     description: "CSV, Excel o Norma 43 de tu banco.",
   },
   {
-    href: "/treasury/reconciliation",
-    title: "Conciliación",
-    description: "Di a qué corresponde cada movimiento.",
+    href: "/treasury/bank-transactions",
+    title: "Movimientos y conciliación",
+    description: "Cada movimiento con su factura: confírmala o elígela.",
   },
   {
     href: "/treasury/forecast",
@@ -64,11 +64,6 @@ const areas = [
     href: "/treasury/bank-accounts",
     title: "Cuentas bancarias",
     description: "Bancos, IBAN y saldos.",
-  },
-  {
-    href: "/treasury/bank-transactions",
-    title: "Movimientos",
-    description: "Histórico del banco con su estado.",
   },
   {
     href: "/treasury/rules",
@@ -171,7 +166,7 @@ export default async function TreasuryPage() {
           helper="Transacciones bancarias"
         />
         <MetricCard
-          href="/treasury/reconciliation"
+          href="/treasury/bank-transactions?reconciliation=PENDING"
           label="Pendientes de conciliar"
           value={pending}
           helper={pending ? `${formatMoney(stats.pendingAmount, ctx.company.baseCurrencyCode)} pendientes de identificar` : "Todo identificado"}

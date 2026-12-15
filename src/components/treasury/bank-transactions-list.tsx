@@ -4,12 +4,21 @@ import Link from "next/link";
 
 import { BankTransactionRowActions } from "@/components/treasury/bank-transaction-row-actions";
 import {
+  capitalize,
+  useReconciliationActions,
+  type ReconcilableMovement,
+  type ReconciliationOptions,
+  type WorkbenchSuggestion,
+} from "@/components/treasury/reconciliation-actions";
+import { Button } from "@/components/ui/button";
+import {
   ResourceList,
   type ResourceListColumn,
   type ServerListState,
 } from "@/components/ui/resource-list";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatDate, formatMoney } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { movementStatusDescriptions, movementStatusKey, movementStatusLabels, movementStatusTone } from "@/components/treasury/movement-status";
 
 type BankTransactionRow = {
@@ -25,8 +34,19 @@ type BankTransactionRow = {
   reference?: string | null;
 };
 
+/** Conciliación de las filas visibles (propuestas de los pendientes y vínculos de los conciliados). */
+export type BankTransactionsReconciliation = {
+  suggestions: Record<string, WorkbenchSuggestion[]>;
+  links: Record<string, Array<{ label: string; href: string | null }>>;
+  options: ReconciliationOptions | null;
+};
+
 function statusOf(row: BankTransactionRow) {
   return movementStatusKey(row.reconciliationStatus, row.resolution);
+}
+
+function toMovement(row: BankTransactionRow): ReconcilableMovement {
+  return { id: row.id, bankAccountId: row.bankAccountId, amount: Number(row.amount), description: row.description, postedAt: row.postedAt };
 }
 
 function MovementStatusBadge({ row, className }: { row: BankTransactionRow; className?: string }) {
@@ -45,138 +65,229 @@ type BankTransactionsListProps = {
   rows: BankTransactionRow[];
   /** Server pagination state; `rows` is then only the current page. */
   server?: ServerListState;
-  /** Filters fixed by the page (e.g. reconciliation only lists pending movements): not shown. */
+  /** Filters fixed by the page (e.g. the account page already shows one account): not shown. */
   hiddenFilters?: Array<"account" | "reconciliation">;
+  reconciliation?: BankTransactionsReconciliation;
 };
 
-const columns = (
-  currencyCode: string,
-  canManage: boolean,
-): ResourceListColumn<BankTransactionRow>[] => [
-  {
-    header: "Movimiento",
-    cell: (row) => (
-      <div>
-        <Link
-          className="font-medium text-link hover:underline"
-          href={`/treasury/bank-transactions/${row.id}`}
-        >
-          {row.description}
-        </Link>
-        <p className="text-sm text-muted-foreground">{row.bankName}</p>
-      </div>
-    ),
-    exportValue: (row) => row.description,
-    sortValue: (row) => row.description,
-    sortKey: "description",
-  },
-  {
-    header: "Importe",
-    className: "text-right tabular-nums",
-    cell: (row) => formatMoney(row.amount, currencyCode),
-    exportValue: (row) => Number(row.amount),
-    sortValue: (row) => Number(row.amount),
-    sortKey: "amount",
-  },
-  {
-    header: "Fecha",
-    cell: (row) => formatDate(row.postedAt),
-    exportValue: (row) => formatDate(row.postedAt),
-    sortValue: (row) => new Date(row.postedAt),
-    sortKey: "postedAt",
-  },
-  {
-    header: "Estado",
-    cell: (row) => <MovementStatusBadge row={row} />,
-    exportValue: (row) => movementStatusLabels[statusOf(row)],
-    sortValue: (row) => row.reconciliationStatus,
-    sortKey: "status",
-  },
-  ...(canManage
-    ? [
-        {
-          header: "Acciones",
-          cell: (row: BankTransactionRow) => (
-            <BankTransactionRowActions currencyCode={currencyCode} transaction={row} />
-          ),
-          className: "text-right",
-        },
-      ]
-    : []),
-];
+type Actions = ReturnType<typeof useReconciliationActions>;
+
+/** «Corresponde a»: la factura encontrada con «Confirmar», o elegirla a mano; en los conciliados, a qué se vinculó. */
+function ReconciliationCell({ actions, canAct, links, row, suggestions }: {
+  actions: Actions;
+  canAct: boolean;
+  links: Array<{ label: string; href: string | null }>;
+  row: BankTransactionRow;
+  suggestions: WorkbenchSuggestion[];
+}) {
+  if (row.reconciliationStatus === "RECONCILED") {
+    if (!links.length) return <span className="text-sm text-muted-foreground">—</span>;
+    return (
+      <ul className="text-sm" data-testid="movement-links">
+        {links.map((link, index) => (
+          <li key={`${link.label}-${index}`}>
+            {link.href ? <Link className="text-link hover:underline" href={link.href}>{link.label}</Link> : link.label}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const [best, ...others] = suggestions;
+  const busy = actions.busy !== null;
+  const movement = toMovement(row);
+  return (
+    <div className="min-w-56 space-y-1" data-testid="movement-reconciliation">
+      {best ? (
+        <div data-testid="movement-suggestion" title={best.detail}>
+          <span className={cn("text-xs font-bold uppercase tracking-wide", best.confidence === "baja" ? "text-muted-foreground" : "text-success")}>
+            {best.confidence === "baja" ? "¿Es esta?" : "Encontrada"}
+          </span>
+          <p className="font-medium leading-tight">{capitalize(best.title)}</p>
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">Sin identificar</p>
+      )}
+      {canAct ? (
+        <div className="flex flex-wrap gap-1">
+          {best ? (
+            <Button data-testid="movement-confirm" disabled={busy} onClick={() => void actions.accept(movement, best)} size="sm" type="button">
+              {actions.busy === row.id ? "Confirmando…" : "Confirmar"}
+            </Button>
+          ) : null}
+          <Button disabled={busy} onClick={() => actions.pickInvoice(movement)} size="sm" type="button" variant={best ? "ghost" : "default"}>
+            {best ? "Otra factura" : "Elegir factura"}
+          </Button>
+          <Button disabled={busy} onClick={() => actions.assignAccount(movement)} size="sm" type="button" variant="ghost">No es una factura…</Button>
+        </div>
+      ) : null}
+      {canAct && others.length ? (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-xs text-muted-foreground">Otras posibilidades ({others.length})</summary>
+          <ul className="mt-1 space-y-1">
+            {others.map((suggestion) => (
+              <li className="flex flex-wrap items-center justify-between gap-2" key={suggestion.key}>
+                <span className="min-w-0" title={suggestion.detail}>{capitalize(suggestion.title)}</span>
+                <Button disabled={busy} onClick={() => void actions.accept(movement, suggestion)} size="sm" type="button" variant="outline">Usar esta</Button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
 
 export function BankTransactionsList({
   accounts,
   canManage = true,
   currencyCode,
   hiddenFilters,
+  reconciliation,
   rows,
   server,
 }: BankTransactionsListProps) {
-  return (
-    <ResourceList
-      columns={columns(currencyCode, canManage)}
-      emptyDescription="Registra movimientos bancarios para controlar cobros, pagos y conciliación."
-      emptyTitle="Sin movimientos bancarios."
-      exportFileName="movimientos-bancarios.csv"
-      getRowId={(row) => row.id}
-      getSearchText={(row) =>
-        [
-          row.bankName,
-          row.iban ?? "",
-          row.description,
-          row.amount,
-          row.reconciliationStatus,
-          movementStatusLabels[statusOf(row)],
-          formatDate(row.postedAt),
-        ].join(" ")
-      }
-      items={rows}
-      server={server}
-      dateRange={{ label: "Fecha", getValue: (row) => row.postedAt }}
-      renderMobileCard={(row) => (
-        <div className="space-y-3">
-          <div>
-            <Link
-              className="font-medium text-link hover:underline"
-              href={`/treasury/bank-transactions/${row.id}`}
-            >
-              {row.description}
-            </Link>
-            <p className="text-sm text-muted-foreground">{row.bankName}</p>
-            <p className="text-sm text-muted-foreground">
-              {formatDate(row.postedAt)} ·{" "}
-              {formatMoney(row.amount, currencyCode)}
-            </p>
-            <MovementStatusBadge className="mt-2" row={row} />
-          </div>
-          {canManage ? <BankTransactionRowActions currencyCode={currencyCode} transaction={row} /> : null}
+  const actions = useReconciliationActions(currencyCode, reconciliation?.options ?? null);
+  const canAct = canManage && Boolean(reconciliation?.options);
+  const suggestionsOf = (row: BankTransactionRow) => reconciliation?.suggestions[row.id] ?? [];
+  const linksOf = (row: BankTransactionRow) => reconciliation?.links[row.id] ?? [];
+  const safeIds = rows
+    .filter((row) => row.reconciliationStatus !== "RECONCILED" && suggestionsOf(row)[0]?.safe)
+    .map((row) => row.id);
+
+  const reconciliationCell = (row: BankTransactionRow) => (
+    <ReconciliationCell actions={actions} canAct={canAct} links={linksOf(row)} row={row} suggestions={suggestionsOf(row)} />
+  );
+
+  const columns: ResourceListColumn<BankTransactionRow>[] = [
+    {
+      header: "Fecha",
+      cell: (row) => <span className="whitespace-nowrap">{formatDate(row.postedAt)}</span>,
+      exportValue: (row) => formatDate(row.postedAt),
+      sortValue: (row) => new Date(row.postedAt),
+      sortKey: "postedAt",
+    },
+    {
+      header: "Concepto",
+      cell: (row) => (
+        <div>
+          <Link className="font-medium text-link hover:underline" href={`/treasury/bank-transactions/${row.id}`}>
+            {row.description}
+          </Link>
+          <p className="text-sm text-muted-foreground">{row.bankName}</p>
         </div>
-      )}
-      searchPlaceholder="Buscar movimiento por banco, concepto, importe o estado"
-      testId="bank-transactions-list"
-      title="Movimientos"
-      filters={[
-        {
-          key: "account" as const,
-          label: "Cuenta bancaria",
-          allLabel: "Todas las cuentas",
-          options: accounts.map((account) => ({
-            value: account.id,
-            label: account.bankName,
-          })),
-          getValue: (row: BankTransactionRow) => row.bankAccountId,
-        },
-        {
-          key: "reconciliation" as const,
-          label: "Estado",
-          allLabel: "Todos los estados",
-          options: Object.entries(movementStatusLabels).map(
-            ([value, label]) => ({ value, label }),
-          ),
-          getValue: (row: BankTransactionRow) => statusOf(row),
-        },
-      ].filter((filter) => !hiddenFilters?.includes(filter.key))}
-    />
+      ),
+      exportValue: (row) => row.description,
+      sortValue: (row) => row.description,
+      sortKey: "description",
+    },
+    {
+      header: "Importe",
+      className: "text-right tabular-nums whitespace-nowrap",
+      cell: (row) => (
+        <span className={cn("font-mono", Number(row.amount) >= 0 && "text-success")}>{formatMoney(row.amount, currencyCode)}</span>
+      ),
+      exportValue: (row) => Number(row.amount),
+      sortValue: (row) => Number(row.amount),
+      sortKey: "amount",
+    },
+    {
+      header: "Estado",
+      cell: (row) => <MovementStatusBadge row={row} />,
+      exportValue: (row) => movementStatusLabels[statusOf(row)],
+      sortValue: (row) => row.reconciliationStatus,
+      sortKey: "status",
+    },
+    ...(reconciliation
+      ? [
+          {
+            header: "Corresponde a",
+            cell: reconciliationCell,
+            exportValue: (row: BankTransactionRow) =>
+              row.reconciliationStatus === "RECONCILED"
+                ? linksOf(row).map((link) => link.label).join(", ")
+                : suggestionsOf(row)[0] ? `¿${capitalize(suggestionsOf(row)[0].title)}?` : "",
+          },
+        ]
+      : []),
+    ...(canManage
+      ? [
+          {
+            header: "Acciones",
+            cell: (row: BankTransactionRow) => <BankTransactionRowActions transaction={row} />,
+            className: "text-right",
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <div className="space-y-2">
+      {canAct && safeIds.length > 1 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border border-window-dark-shadow bg-window-panel p-2">
+          <p className="text-sm"><strong>{safeIds.length}</strong> movimientos de esta página tienen su factura encontrada.</p>
+          <Button data-testid="accept-safe-suggestions" disabled={actions.busy !== null} onClick={() => void actions.acceptMany(safeIds)} size="sm" type="button">
+            {actions.busy === "bulk" ? "Confirmando…" : `Confirmar las ${safeIds.length}`}
+          </Button>
+        </div>
+      ) : null}
+      <ResourceList
+        columns={columns}
+        emptyDescription="Importa el extracto o conecta el banco para ver aquí sus movimientos."
+        emptyTitle="Sin movimientos bancarios."
+        exportFileName="movimientos-bancarios.csv"
+        getRowId={(row) => row.id}
+        getRowTestId={() => "bank-transaction-row"}
+        getSearchText={(row) =>
+          [
+            row.bankName,
+            row.iban ?? "",
+            row.description,
+            row.amount,
+            row.reconciliationStatus,
+            movementStatusLabels[statusOf(row)],
+            formatDate(row.postedAt),
+          ].join(" ")
+        }
+        items={rows}
+        server={server}
+        dateRange={{ label: "Fecha", getValue: (row) => row.postedAt }}
+        renderMobileCard={(row) => (
+          <div className="space-y-3">
+            <div>
+              <Link className="font-medium text-link hover:underline" href={`/treasury/bank-transactions/${row.id}`}>
+                {row.description}
+              </Link>
+              <p className="text-sm text-muted-foreground">{row.bankName}</p>
+              <p className="text-sm text-muted-foreground">
+                {formatDate(row.postedAt)} · {formatMoney(row.amount, currencyCode)}
+              </p>
+              <MovementStatusBadge className="mt-2" row={row} />
+            </div>
+            {reconciliation ? reconciliationCell(row) : null}
+            {canManage ? <BankTransactionRowActions transaction={row} /> : null}
+          </div>
+        )}
+        searchPlaceholder="Buscar por banco, concepto, importe o estado"
+        testId="bank-transactions-list"
+        title="Movimientos"
+        filters={[
+          {
+            key: "account" as const,
+            label: "Cuenta bancaria",
+            allLabel: "Todas las cuentas",
+            options: accounts.map((account) => ({ value: account.id, label: account.bankName })),
+            getValue: (row: BankTransactionRow) => row.bankAccountId,
+          },
+          {
+            key: "reconciliation" as const,
+            label: "Estado",
+            allLabel: "Todos los estados",
+            options: Object.entries(movementStatusLabels).map(([value, label]) => ({ value, label })),
+            getValue: (row: BankTransactionRow) => statusOf(row),
+          },
+        ].filter((filter) => !hiddenFilters?.includes(filter.key))}
+      />
+      {actions.dialogs}
+    </div>
   );
 }

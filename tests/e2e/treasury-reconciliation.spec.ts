@@ -43,13 +43,15 @@ test("importar extracto, asignar una comisión a cuenta, deshacer y ver la previ
   await expect(report).toContainText("3");
 
   await report.getByRole("link", { name: "Conciliar ahora" }).click();
-  await expect(page.getByRole("heading", { name: "Conciliación bancaria" })).toBeVisible();
-  const movements = page.getByTestId("workbench-movement");
+  // La conciliación se hace en la propia tabla de movimientos, filtrada por los pendientes.
+  await expect(page.getByRole("heading", { name: "Movimientos bancarios" })).toBeVisible();
+  await expect(page).toHaveURL(/reconciliation=PENDING/);
+  const movements = page.getByTestId("bank-transaction-row");
   await expect(movements).toHaveCount(3);
 
   // Sin factura detectada: «Elegir factura» abre el selector (aquí no hay facturas de proveedor pendientes).
   const tgss = movements.filter({ hasText: "RECIBO TGSS AUTONOMOS" });
-  await expect(tgss).toContainText("No hemos encontrado la factura.");
+  await expect(tgss).toContainText("Sin identificar");
   await tgss.getByRole("button", { name: "Elegir factura" }).click();
   const picker = page.getByRole("dialog", { name: "¿Qué factura has pagado?" });
   await expect(picker).toContainText("No hay facturas de proveedores pendientes");
@@ -74,12 +76,16 @@ test("importar extracto, asignar una comisión a cuenta, deshacer y ver la previ
   await expect(movements).toHaveCount(3);
 
   // La regla recordada ya propone la cuenta para esa comisión.
-  await expect(fee.getByTestId("workbench-suggestion").first()).toContainText("626");
+  await expect(fee.getByTestId("movement-suggestion").first()).toContainText("626");
   await page.goto("/treasury/rules");
   await expect(page.getByTestId("reconciliation-rule-row")).toContainText("comision mantenimiento cuenta");
 
-  await page.goto("/treasury/bank-transactions");
+  // La antigua URL de conciliación lleva a la misma tabla; la tabla se ordena por importe.
+  await page.goto("/treasury/reconciliation");
+  await expect(page).toHaveURL(/\/treasury\/bank-transactions\?reconciliation=PENDING/);
   await expect(page.getByTestId("bank-transactions-list")).toContainText("Pendiente de conciliar");
+  await page.goto("/treasury/bank-transactions?sort=amount&dir=asc");
+  await expect(movements.first()).toContainText("RECIBO TGSS AUTONOMOS");
 
   await page.goto("/treasury/forecast?h=30");
   await expect(page.getByRole("heading", { name: "Previsión de tesorería" })).toBeVisible();

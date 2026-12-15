@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { DeleteButton } from "@/components/delete-button";
-import { ManualReconcileButton } from "@/components/treasury/manual-reconcile-button";
+import { ManualReconcileButton, pendingMovementsHref } from "@/components/treasury/manual-reconcile-button";
 import {
   PENDING_ACCOUNT_EXPLANATION,
   movementStatusDescriptions,
@@ -45,13 +45,13 @@ export default async function BankTransactionDetailPage({ params }: { params: Pr
         backHref={`/treasury/bank-accounts/${transaction.bankAccountId}`}
         backLabel="Volver a la cuenta"
         meta={<StatusBadge tone={movementStatusTone(statusKey)}>{movementStatusLabels[statusKey]}</StatusBadge>}
-        actions={canWrite ? <><ManualReconcileButton reconciled={isReconciled} transactionId={transaction.id} />{!isReconciled ? <><Link className={buttonVariants({ variant: "outline" })} href={`/treasury/bank-transactions/${transaction.id}/edit`}>Editar</Link><DeleteButton url={`/api/bank-transactions/${transaction.id}`} redirectTo={`/treasury/bank-accounts/${transaction.bankAccountId}`} /></> : null}</> : null}
+        actions={canWrite ? <><ManualReconcileButton description={transaction.description} reconciled={isReconciled} transactionId={transaction.id} />{!isReconciled ? <><Link className={buttonVariants({ variant: "outline" })} href={`/treasury/bank-transactions/${transaction.id}/edit`}>Editar</Link><DeleteButton url={`/api/bank-transactions/${transaction.id}`} redirectTo={`/treasury/bank-accounts/${transaction.bankAccountId}`} /></> : null}</> : null}
       />
 
       <section className="grid gap-3 md:grid-cols-3">
         <MetricCard label="Importe" value={formatMoney(transaction.amount, currency)} helper={Number(transaction.amount) >= 0 ? "Entra dinero" : "Sale dinero"} tone={Number(transaction.amount) >= 0 ? "success" : "neutral"} />
         <MetricCard label="Fecha" value={formatDate(transaction.postedAt)} helper={transaction.valueDate ? `Fecha valor ${formatDate(transaction.valueDate)}` : transaction.iban} />
-        <MetricCard label="Estado" value={movementStatusLabels[statusKey]} helper={transaction.reconciledAt ? `Desde el ${formatDateTime(transaction.reconciledAt)}` : "Concílialo en la mesa de conciliación"} tone={movementStatusTone(statusKey)} />
+        <MetricCard label="Estado" value={movementStatusLabels[statusKey]} helper={transaction.reconciledAt ? `Desde el ${formatDateTime(transaction.reconciledAt)}` : "Concílialo desde Movimientos bancarios"} tone={movementStatusTone(statusKey)} />
       </section>
 
       {!isReconciled ? <InlineAlert tone="warning" title="Pendiente de identificar">{PENDING_ACCOUNT_EXPLANATION}</InlineAlert> : null}
@@ -78,7 +78,7 @@ export default async function BankTransactionDetailPage({ params }: { params: Pr
         ) : legacyMatch ? (
           <p className="text-sm">{legacyMatch}.</p>
         ) : (
-          <p className="text-sm text-muted-foreground">Todavía no está vinculado a nada. <Link className="text-link underline" href={`/treasury/reconciliation?focus=${transaction.id}#movement-${transaction.id}`}>Conciliarlo ahora</Link>.</p>
+          <p className="text-sm text-muted-foreground">Todavía no está vinculado a nada. <Link className="text-link underline" href={pendingMovementsHref({ q: transaction.description })}>Conciliarlo ahora</Link>.</p>
         )}
       </PageSection>
     </PageShell>

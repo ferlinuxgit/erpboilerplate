@@ -12,6 +12,7 @@ import { can } from "@/lib/rbac";
 import { treasuryAccountDetail } from "@/lib/treasury-accounts";
 import { bankTransactionStats, recentBankTransactions } from "@/server/treasury/bank-transaction-list";
 import { getCurrentBankBalances } from "@/server/treasury/forecast";
+import { reconciliationForRows } from "@/server/treasury/movement-reconciliation";
 import { getBankAccount } from "@/server/treasury/service";
 
 const RECENT_MOVEMENTS = 20;
@@ -35,6 +36,7 @@ export default async function BankAccountDetailPage({ params }: { params: Promis
     : current?.source === "LEDGER" ? "Según la contabilidad (importa el extracto para ver el saldo del banco)" : `${stats.total} movimientos`;
   const allMovementsHref = `/treasury/bank-transactions?account=${encodeURIComponent(account.id)}`;
   const canWrite = can(ctx.membership.role, "treasury.write");
+  const reconciliation = await reconciliationForRows(ctx.company.id, recent, { canWrite });
 
   return (
     <PageShell>
@@ -56,7 +58,7 @@ export default async function BankAccountDetailPage({ params }: { params: Promis
         <MetricCard label="Saldo actual" value={formatMoney(balance, ctx.company.baseCurrencyCode)} helper={balanceHelper} tone={balance >= 0 ? "success" : "warning"} />
         <MetricCard label="Entradas" value={formatMoney(income, ctx.company.baseCurrencyCode)} helper="Cobros y abonos" />
         <MetricCard label="Salidas" value={formatMoney(Math.abs(outflow), ctx.company.baseCurrencyCode)} helper="Pagos y cargos" />
-        <MetricCard href={pending > 0 ? `/treasury/reconciliation?account=${encodeURIComponent(account.id)}` : undefined} label="Pendientes de conciliar" value={pending} helper={pending > 0 ? "Abrir la conciliación" : "Todo identificado"} tone={pending > 0 ? "warning" : "success"} />
+        <MetricCard href={pending > 0 ? `/treasury/bank-transactions?reconciliation=PENDING&account=${encodeURIComponent(account.id)}` : undefined} label="Pendientes de conciliar" value={pending} helper={pending > 0 ? "Ver los pendientes" : "Todo identificado"} tone={pending > 0 ? "warning" : "success"} />
       </section>
 
       <PageSection
@@ -72,7 +74,7 @@ export default async function BankAccountDetailPage({ params }: { params: Promis
           </Link>
         }
       >
-        <BankTransactionsList accounts={[account]} canManage={canWrite} currencyCode={ctx.company.baseCurrencyCode} hiddenFilters={["account"]} rows={recent} />
+        <BankTransactionsList accounts={[account]} canManage={canWrite} currencyCode={ctx.company.baseCurrencyCode} hiddenFilters={["account"]} reconciliation={reconciliation} rows={recent} />
       </PageSection>
     </PageShell>
   );

@@ -229,9 +229,8 @@ export const contextGroups: ContextGroup[] = [
     links: [
       { href: "/treasury", label: "Resumen", exact: true , module: "banking" },
       { href: "/treasury/bank-accounts", label: "Cuentas bancarias", keywords: "banco iban" },
-      { href: "/treasury/bank-transactions", label: "Movimientos bancarios", keywords: "extracto importar csv banco" , module: "banking" },
+      { href: "/treasury/bank-transactions", label: "Movimientos bancarios", keywords: "extracto importar csv banco conciliar conciliación casar punteo cobros pagos" , module: "banking" },
       { href: "/treasury/import", label: "Importar extracto", commandLabel: "Importar extracto bancario", keywords: "importar extracto norma 43 n43 cuaderno 43 csv excel banco movimientos" , module: "banking" },
-      { href: "/treasury/reconciliation", label: "Conciliación", keywords: "conciliar casar punteo banco cobros pagos" , module: "banking" },
       { href: "/treasury/rules", label: "Reglas", commandLabel: "Reglas de conciliación", keywords: "reglas automáticas conciliación categorizar banco" , module: "banking" },
       { href: "/treasury/remittances", label: "Remesas", commandLabel: "Remesas SEPA", keywords: "remesa remesas sepa pagos cobros domiciliación recibos adeudos transferencias xml devolución devoluciones" , module: "banking" },
       { href: "/treasury/bank-connections", label: "Conexión bancaria", keywords: "conectar banco psd2 open banking sincronizar automática agregador" , module: "banking" },

@@ -36,7 +36,7 @@ export const quickActions: Command[] = [
   { href: "/purchases/payments", label: "Pagar a un proveedor", kind: "action", keywords: "pago proveedor deuda pagar transferencia" },
   { href: "/expenses/recurring/new", label: "Nuevo gasto recurrente", kind: "action", keywords: "recurrente periódico alquiler cuota autónomos seguridad social suscripción mensual" },
   { href: "/treasury/import", label: "Importar extracto bancario", kind: "action", keywords: "importar extracto norma 43 n43 cuaderno 43 csv excel banco movimientos" },
-  { href: "/treasury/reconciliation", label: "Conciliar banco", kind: "action", keywords: "conciliar conciliación banco extracto movimientos casar punteo" },
+  { href: "/treasury/bank-transactions?reconciliation=PENDING", label: "Conciliar banco", kind: "action", keywords: "conciliar conciliación banco extracto movimientos casar punteo" },
   { href: "/treasury/bank-transactions/new", label: "Registrar movimiento bancario", kind: "action", keywords: "banco extracto movimiento cargo abono" },
   { href: "/treasury/bank-accounts/new", label: "Nueva cuenta bancaria", kind: "action", keywords: "banco iban cuenta corriente" },
   { href: "/treasury/remittances/new", label: "Nueva remesa SEPA", kind: "action", keywords: "remesa sepa pagos cobros domiciliación recibos adeudos transferencias xml devolución devoluciones" },
