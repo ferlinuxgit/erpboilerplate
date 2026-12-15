@@ -86,5 +86,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // `api/inbound-mail`: el servicio SMTP entrega correos firmados con HMAC (sin cookies ni CSRF). Fuera
+  // del proxy porque este copia el cuerpo en memoria y lo corta a 10 MB, y un correo con PDF puede pasar.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/inbound-mail/).*)"],
 };

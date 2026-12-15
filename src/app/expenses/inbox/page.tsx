@@ -11,6 +11,7 @@ import { getCompanyTaxTerritory } from "@/server/company/fiscal-context";
 import { listPostingAccounts } from "@/server/accounting/service";
 import { isLocalOcrEnabled, listExpenseInbox } from "@/server/ocr/expense-ocr";
 import { withDuplicateAssessment } from "@/server/ocr/inbox";
+import { getInboundAddress } from "@/server/inbound-mail/service";
 import { getMailInboxSettings } from "@/server/ocr/mail-inbox";
 import { getExpenseOcrSettings } from "@/server/ocr/settings";
 import { listSupplierInvoiceRelations, listSupplierPartners } from "@/server/supplier-invoices/service";
@@ -19,14 +20,16 @@ export const metadata: Metadata = { title: "Bandeja de facturas pendientes" };
 
 export default async function ExpenseInboxPage() {
   const ctx = await requireContext("expense.write");
-  const [accounts, suppliers, relations, inbox, aiSettings, mailInbox] = await Promise.all([
+  const [accounts, suppliers, relations, inbox, aiSettings, mailInbox, inboundAddress] = await Promise.all([
     listPostingAccounts(ctx.company.id),
     listSupplierPartners(ctx.company.id),
     listSupplierInvoiceRelations(ctx.company.id),
     listExpenseInbox(ctx.company.id),
     getExpenseOcrSettings(ctx.company.id, Boolean(process.env.OPENAI_API_KEY)),
     getMailInboxSettings(ctx.company.id),
+    getInboundAddress(ctx.company.id, "EXPENSES"),
   ]);
+  const receivingAt = [inboundAddress.address && inboundAddress.enabled ? inboundAddress.address : null, mailInbox.enabled ? mailInbox.username : null].filter(Boolean).join(" o ");
   const jobs = await withDuplicateAssessment(ctx.company.id, inbox);
   const expenseAccounts = accounts
     .filter((account) => account.type === "EXPENSE")
@@ -51,8 +54,8 @@ export default async function ExpenseInboxPage() {
     <PageShell>
       <PageHeader
         title="Bandeja de facturas"
-        description={mailInbox.enabled
-          ? `Facturas y tickets subidos o reenviados a ${mailInbox.username} que aún no has registrado. Los correos se revisan cada pocos minutos.`
+        description={receivingAt
+          ? `Facturas y tickets subidos o reenviados a ${receivingAt} que aún no has registrado.`
           : "Facturas y tickets subidos que aún no has registrado. Se guardan aquí aunque cierres la página."}
         breadcrumbs={[
           { label: "Aprovisionamiento" },

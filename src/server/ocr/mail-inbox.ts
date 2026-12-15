@@ -196,11 +196,30 @@ export async function testMailInboxConnection(companyId: string, input: Omit<Mai
 
 /** `imported`: documentos enviados a la bandeja (facturas) o movimientos importados (extractos). */
 type CheckResult = { imported: number; ignoredSenders: number; skippedAttachments: number; messages: number; unmatchedAccounts: string[] };
-type MessageResult = { imported: number; ignoredSender: boolean; skipped: number; unmatchedAccounts?: string[] };
+export type MessageResult = { imported: number; ignoredSender: boolean; skipped: number; unmatchedAccounts?: string[] };
+
+/**
+ * Destino de un correo recibido: la empresa, quién figura como autor de lo importado y qué hacer
+ * con él. Lo comparten el buzón IMAP y las direcciones propias de la plataforma (correo entrante).
+ */
+export type MailImportTarget = {
+  tenantId: string;
+  companyId: string;
+  actorUserId: string;
+  kind: MailInboxKind;
+  /** Lista de remitentes permitidos ya leída. */
+  allowedSenders: string[];
+  /** Si la lista está vacía se acepta a cualquiera (la dirección propia es secreta); el IMAP exige lista. */
+  allowAnySenderWhenEmpty?: boolean;
+};
+
+function targetOf(row: InboxRow): MailImportTarget {
+  return { tenantId: row.tenantId, companyId: row.companyId, actorUserId: row.configuredByUserId, kind: row.kind as MailInboxKind, allowedSenders: parseAllowedSenders(row.allowedSenders) };
+}
 type ParsedMail = Awaited<ReturnType<typeof simpleParser>>;
 
 /** Extractos Norma 43 adjuntos: se importan en la cuenta bancaria con el mismo IBAN. */
-async function importStatementMessage(row: InboxRow, parsed: ParsedMail, fromAddress: string | null): Promise<MessageResult> {
+async function importStatementMessage(row: MailImportTarget, parsed: ParsedMail, fromAddress: string | null): Promise<MessageResult> {
   const { accepted, skipped } = selectStatementAttachments(parsed.attachments.map((attachment) => ({
     filename: attachment.filename,
     contentType: attachment.contentType,
@@ -212,7 +231,7 @@ async function importStatementMessage(row: InboxRow, parsed: ParsedMail, fromAdd
   for (const file of accepted) {
     try {
       const result = await importNorma43FromMail(
-        { tenantId: row.tenantId, companyId: row.companyId, actorUserId: row.configuredByUserId },
+        { tenantId: row.tenantId, companyId: row.companyId, actorUserId: row.actorUserId },
         file,
         { from: fromAddress, subject: parsed.subject ?? null },
       );
@@ -225,10 +244,12 @@ async function importStatementMessage(row: InboxRow, parsed: ParsedMail, fromAdd
   return { imported, ignoredSender: false, skipped: skipped.length, unmatchedAccounts };
 }
 
-async function importMessage(row: InboxRow, raw: Buffer): Promise<MessageResult> {
+/** Importa un correo (en bruto, RFC 822): sus facturas van a la bandeja de gastos o sus extractos a tesorería. */
+export async function importMailMessage(row: MailImportTarget, raw: Buffer): Promise<MessageResult> {
   const parsed = await simpleParser(raw);
   const fromAddress = parsed.from?.value?.[0]?.address ?? null;
-  if (!isAllowedSender(fromAddress, parseAllowedSenders(row.allowedSenders))) {
+  const anySender = row.allowAnySenderWhenEmpty && row.allowedSenders.length === 0;
+  if (!anySender && !isAllowedSender(fromAddress, row.allowedSenders)) {
     logger.info({ companyId: row.companyId, kind: row.kind, from: fromAddress }, "expense_mail_inbox.sender_ignored");
     return { imported: 0, ignoredSender: true, skipped: 0 };
   }
@@ -255,7 +276,7 @@ async function importMessage(row: InboxRow, raw: Buffer): Promise<MessageResult>
       await createExpenseOcrJob({
         tenantId: row.tenantId,
         companyId: row.companyId,
-        actorUserId: row.configuredByUserId,
+        actorUserId: row.actorUserId,
         fileName: attachment.fileName,
         contentType: attachment.contentType,
         buffer: attachment.content,
@@ -310,7 +331,7 @@ export async function checkMailInbox(row: InboxRow): Promise<CheckResult> {
       let processedUpTo = lastUid;
       const processedUids: number[] = [];
       for (const message of pending.sort((left, right) => left.uid - right.uid)) {
-        const imported = await importMessage(row, message.source);
+        const imported = await importMailMessage(targetOf(row), message.source);
         result.messages += 1;
         result.imported += imported.imported;
         result.skippedAttachments += imported.skipped;

@@ -1256,6 +1256,34 @@ export const expenseMailInbox = pgTable("expense_mail_inbox", {
   check("expense_mail_inbox_kind_valid", sql`${table.kind} IN ('EXPENSES', 'BANK_STATEMENTS')`),
 ]);
 
+/**
+ * Dirección de correo propia de la plataforma para cada empresa y tipo (facturas de gasto o
+ * extractos Norma 43), p. ej. `gastos-<token>@in.norpie.com`: alternativa sin configurar un buzón IMAP.
+ * La recibe el servicio SMTP de `scripts/inbound-mail-server.ts` y la procesa la app.
+ */
+export const inboundMailAddress = pgTable("inbound_mail_address", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  companyId: text("companyId").notNull().references(() => company.id, { onDelete: "cascade" }),
+  tenantId: text("tenantId").notNull().references(() => tenant.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  // Parte aleatoria de la dirección: cambiarla deja inservible la anterior.
+  token: text("token").notNull().unique(),
+  // Usuario que la creó: figura como autor de los documentos importados.
+  createdByUserId: text("createdByUserId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(true),
+  // Remitentes permitidos (direcciones o @dominios). Vacío: cualquiera que conozca la dirección.
+  allowedSenders: text("allowedSenders").notNull().default(""),
+  receivedCount: integer("receivedCount").notNull().default(0),
+  lastReceivedAt: timestamp("lastReceivedAt", { withTimezone: true, mode: "date" }),
+  lastImportedCount: integer("lastImportedCount").notNull().default(0),
+  lastError: text("lastError"),
+  createdAt: timestamp("createdAt", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+}, (table) => [
+  unique("inbound_mail_address_company_kind_unique").on(table.companyId, table.kind),
+  check("inbound_mail_address_kind_valid", sql`${table.kind} IN ('EXPENSES', 'BANK_STATEMENTS')`),
+]);
+
 // Preferencias de lectura automática de facturas por empresa. Sin fila = valores por defecto
 // (análisis externo permitido si el servidor tiene OPENAI_API_KEY).
 export const expenseOcrSetting = pgTable("expense_ocr_setting", {

@@ -1,10 +1,13 @@
+import { InboundAddressCard } from "@/components/settings/inbound-address-card";
 import { MailInboxSettings } from "@/components/settings/mail-inbox-settings";
+import { OwnMailboxFallback } from "@/components/settings/own-mailbox-fallback";
 import { BankConnectionsManager } from "@/components/treasury/bank-connections-manager";
 import { EmptyState, InlineAlert, PageHeader, PageSection, PageShell } from "@/components/ui/page";
 import { bankProviderLabel, getBankConnectionsConfig, isBankConnectionsEnabledFor } from "@/lib/bank-connections-config";
 import { requireContext } from "@/lib/current-context";
 import { can } from "@/lib/rbac";
 import { listBankConnections } from "@/server/bank-connections/service";
+import { getInboundAddress } from "@/server/inbound-mail/service";
 import { getMailInboxSettings } from "@/server/ocr/mail-inbox";
 import { listBankAccounts } from "@/server/treasury/service";
 
@@ -22,10 +25,11 @@ export default async function BankConnectionsPage({ searchParams }: { searchPara
   const config = getBankConnectionsConfig();
   const enabled = config !== null && isBankConnectionsEnabledFor(ctx.user.email);
   const canManageInbox = can(ctx.membership.role, "settings.manage");
-  const [connections, accounts, statementInbox] = await Promise.all([
+  const [connections, accounts, statementInbox, inboundAddress] = await Promise.all([
     enabled ? listBankConnections(ctx.company.id) : Promise.resolve([]),
     enabled ? listBankAccounts(ctx.company.id) : Promise.resolve([]),
     getMailInboxSettings(ctx.company.id, "BANK_STATEMENTS"),
+    getInboundAddress(ctx.company.id, "BANK_STATEMENTS"),
   ]);
   return (
     <PageShell>
@@ -64,15 +68,22 @@ export default async function BankConnectionsPage({ searchParams }: { searchPara
       )}
       <PageSection
         className="scroll-mt-24"
-        description="Para cualquier banco, sin agregadores: tu banco envía el extracto cada día a un buzón y se importa solo."
+        description="Para cualquier banco, sin agregadores: tu banco envía el extracto cada día a una dirección de correo y se importa solo."
         id="extractos-correo"
         title="Extractos Norma 43 por correo"
       >
         {canManageInbox ? (
-          <MailInboxSettings initial={statementInbox} variant="statements" />
+          <div className="space-y-4">
+            <InboundAddressCard initial={inboundAddress} variant="statements" />
+            <OwnMailboxFallback configured={statementInbox.configured} inboundAvailable={inboundAddress.available}>
+              <MailInboxSettings initial={statementInbox} variant="statements" />
+            </OwnMailboxFallback>
+          </div>
         ) : (
           <p className="text-sm text-muted-foreground">
-            {statementInbox.configured && statementInbox.enabled ? "El buzón de extractos está activo." : "Pide a un administrador que configure el buzón de extractos."}
+            {inboundAddress.address && inboundAddress.enabled
+              ? `Los extractos se reciben en ${inboundAddress.address}.`
+              : statementInbox.configured && statementInbox.enabled ? "El buzón de extractos está activo." : "Pide a un administrador que configure la recepción de extractos."}
           </p>
         )}
       </PageSection>

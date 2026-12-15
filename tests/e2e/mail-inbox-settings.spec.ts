@@ -13,6 +13,9 @@ test("lectura solo con OpenAI y buzón de facturas por email", async ({ page }) 
   await expect(page.getByTestId("expense-reading-unavailable")).toContainText("OPENAI_API_KEY");
 
   await page.goto("/settings/automation#correo");
+  // Con dirección propia de Norpie disponible, el buzón IMAP es la alternativa plegada.
+  await expect(page.getByTestId("inbound-address-expenses")).toBeVisible();
+  await page.getByText("O usa tu propio buzón de correo (IMAP)").click();
   const form = page.getByTestId("mail-inbox-form");
   await expect(form).toBeVisible();
   // El remitente permitido se propone con el correo del usuario.
@@ -55,6 +58,7 @@ test("buzón de extractos Norma 43 por correo, independiente del de facturas", a
   await completeOnboarding(page, "Empresa extractos E2E S.L.");
 
   await page.goto("/treasury/bank-connections#extractos-correo");
+  await page.getByText("O usa tu propio buzón de correo (IMAP)").click();
   const form = page.getByTestId("statement-inbox-form");
   await expect(form).toBeVisible();
   await expect(form).toContainText("Norma 43");

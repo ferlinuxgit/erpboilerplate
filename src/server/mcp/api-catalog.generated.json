@@ -1986,6 +1986,24 @@
   "permissions": []
  },
  {
+  "method": "POST",
+  "path": "/api/inbound-mail/message",
+  "area": "inbound-mail",
+  "summary": "Entrega de un correo recibido por el servicio SMTP: el cuerpo es el mensaje en bruto (RFC 822) y la query lleva destinatario y remitente del sobre; todo va firmado con HMAC. 200 aceptado · 404 la dirección no existe (rechazo definitivo) · 5xx error temporal (se reintenta).",
+  "permissions": [],
+  "query": [
+   "recipient",
+   "sender"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/inbound-mail/recipient",
+  "area": "inbound-mail",
+  "summary": "¿Existe esta dirección? El servicio SMTP lo pregunta en `RCPT TO` para rechazar en el momento el correo a direcciones inexistentes (sin aceptarlo y devolverlo después). Firmado con HMAC.",
+  "permissions": []
+ },
+ {
   "method": "GET",
   "path": "/api/inventory/alerts",
   "area": "inventory",
@@ -4078,6 +4096,43 @@
    "treasury.write"
   ],
   "body": "const payloadSchema = z.object({\n  bankAccountId: z.string().trim().min(1),\n  executionDate: z.string().trim().regex(/^\\d{4}-\\d{2}-\\d{2}$/),\n  items: z.array(z.object({\n    supplierInvoiceId: z.string().trim().min(1),\n    amount: z.number().positive(),\n    iban: z.string().trim().min(15).max(42),\n    bic: z.string().trim().max(11).nullable().optional(),\n  })).min(1).max(500),\n})"
+ },
+ {
+  "method": "POST",
+  "path": "/api/settings/inbound-mail/{kind}/rotate",
+  "area": "settings",
+  "summary": "Cambia la dirección por una nueva: la anterior deja de recibir al momento.",
+  "permissions": [
+   "settings.manage"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/settings/inbound-mail/{kind}",
+  "area": "settings",
+  "summary": "Dirección de correo propia de la empresa para facturas (`expenses`) o extractos (`statements`).",
+  "permissions": [
+   "settings.manage"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/settings/inbound-mail/{kind}",
+  "area": "settings",
+  "summary": "Crea la dirección (o la reactiva).",
+  "permissions": [
+   "settings.manage"
+  ]
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/settings/inbound-mail/{kind}",
+  "area": "settings",
+  "summary": "Activa/pausa la dirección o cambia los remitentes permitidos.",
+  "permissions": [
+   "settings.manage"
+  ],
+  "body": "const updateSchema = z.object({\n  enabled: z.boolean().optional(),\n  allowedSenders: z.string().max(4000).optional(),\n})"
  },
  {
   "method": "GET",

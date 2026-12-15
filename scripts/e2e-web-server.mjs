@@ -37,6 +37,9 @@ const child = spawn(serverArgs[0] === "next" ? "npx" : serverArgs[0], serverArgs
     REQUIRE_EMAIL_VERIFICATION: process.env.REQUIRE_EMAIL_VERIFICATION ?? "false",
     // Every spec registers users from 127.0.0.1; keep rate limiting active but roomy.
     RATE_LIMIT_MULTIPLIER: process.env.RATE_LIMIT_MULTIPLIER ?? "100",
+    // Correo entrante: los tests entregan correos firmados como lo haría el servicio SMTP.
+    INBOUND_MAIL_DOMAIN: process.env.INBOUND_MAIL_DOMAIN ?? "in.norpie.test",
+    INBOUND_MAIL_SECRET: process.env.INBOUND_MAIL_SECRET ?? "playwright-inbound-mail-secret-32-characters",
   },
   stdio: "inherit",
 });

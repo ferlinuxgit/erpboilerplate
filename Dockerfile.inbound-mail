@@ -1,0 +1,24 @@
+# Servicio de correo entrante (SMTP → app). Imagen mínima: se empaqueta solo el servidor SMTP y el
+# módulo común `src/lib/inbound-mail.ts`; no necesita base de datos ni el build de Next.
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+# Solo lo necesario para empaquetar (mismas versiones que package-lock.json; súbelas a la vez).
+RUN npm init -y >/dev/null && npm install --no-audit --no-fund --ignore-scripts esbuild@0.28.1 smtp-server@3.21.12
+COPY tsconfig.json ./
+COPY src/lib/inbound-mail.ts ./src/lib/inbound-mail.ts
+COPY src/server/inbound-mail/smtp-relay.ts ./src/server/inbound-mail/smtp-relay.ts
+COPY scripts/inbound-mail-server.ts ./scripts/inbound-mail-server.ts
+RUN npx esbuild scripts/inbound-mail-server.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/inbound-mail-server.cjs
+
+FROM node:22-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production
+ENV INBOUND_MAIL_PORT=2525
+ENV PORT=3000
+COPY --from=build --chown=node:node /app/dist/inbound-mail-server.cjs ./inbound-mail-server.cjs
+USER node
+# 2525: SMTP (publicar como 25 en el host). 3000: salud.
+EXPOSE 2525 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+CMD ["node", "inbound-mail-server.cjs"]

@@ -164,6 +164,30 @@ Las facturas y gastos recurrentes y los recordatorios de cobro automáticos se p
 - **Remesas de cobros (adeudos SEPA CORE, pain.008.001.02)**: cada empresa necesita su *identificador de acreedor SEPA* (Ajustes › Empresa) y un mandato firmado por cliente (ficha del cliente › Domiciliación bancaria). No requiere configuración del servidor.
 - Cambios de esquema de este bloque: columna `company.sepaCreditorId`, tablas `sepa_mandate`, `sepa_direct_debit_remittance`, `sepa_direct_debit_item`, `bank_connection`, `bank_connection_account` y el valor `PSD2` en el check `bank_transaction_import_source_valid`. Genera y aplica la migración (`npm run db:generate` + `npm run db:migrate`).
 
+## Correo entrante (direcciones propias para facturas y extractos)
+
+Cada empresa puede tener direcciones propias de la plataforma, sin configurar ningún buzón:
+`gastos-<token>@INBOUND_MAIL_DOMAIN` (facturas a la bandeja de gastos) y `extractos-<token>@…`
+(extractos Norma 43). Se crean en *Configuración › Automatización* y en *Tesorería › Conexión con
+el banco*; el buzón IMAP queda como alternativa.
+
+- **Servicio SMTP** (`Dockerfile.inbound-mail`, `scripts/inbound-mail-server.ts`): contenedor aparte,
+  sin base de datos ni volúmenes. Escucha SMTP en `INBOUND_MAIL_PORT` (2525) y salud HTTP en `PORT`
+  (3000). En `RCPT TO` pregunta a la app si la dirección existe (rechaza con 550 las que no) y en
+  `DATA` entrega el correo en bruto a `POST /api/inbound-mail/message`, firmado con HMAC. Si la app
+  no responde contesta 451 y el servidor de origen reintenta. Límite: `INBOUND_MAIL_MAX_BYTES` (25 MB).
+- **Variables del servicio**: `INBOUND_MAIL_DOMAIN`, `INBOUND_MAIL_SECRET` (la misma que la app),
+  `INBOUND_MAIL_APP_URL` (`https://norpie.com`), `INBOUND_MAIL_HOSTNAME` (`mx.norpie.com`) y, para
+  STARTTLS, `INBOUND_MAIL_TLS_KEY_FILE`/`INBOUND_MAIL_TLS_CERT_FILE`.
+- **Variables de la app**: `INBOUND_MAIL_DOMAIN` e `INBOUND_MAIL_SECRET`. Las rutas `/api/inbound-mail/*`
+  están fuera del proxy (sin CSRF ni rate limit; las protege la firma, con ±5 min de margen de reloj).
+- **Coolify**: aplicación nueva del mismo repositorio con *Dockerfile location* `Dockerfile.inbound-mail`,
+  mapeo de puertos `25:2525` y *watch paths* `Dockerfile.inbound-mail`, `scripts/inbound-mail-server.ts`,
+  `src/lib/inbound-mail.ts`, `src/server/inbound-mail/smtp-relay.ts` (no se redespliega en cada push).
+- **DNS**: `A mx.norpie.com → IP del servidor` y `MX in.norpie.com → mx.norpie.com` (prioridad 10).
+  Abrir el puerto 25 de entrada en el cortafuegos del servidor.
+- Prueba: `swaks --to gastos-<token>@in.norpie.com --server mx.norpie.com --attach factura.pdf`.
+
 ## Factura electrónica (Facturae, UBL y FACe)
 
 Desde la ficha de una factura emitida se descargan Facturae 3.2.2 (firmado XAdES-EPES con el certificado
