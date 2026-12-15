@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
 import { z } from "zod";
 
+import { checkInvoiceRecipient } from "@/lib/invoice-recipient";
 import { EU_COUNTRY_CODES, isSelfAssessedTreatment, REVERSE_CHARGE_DEFAULT_RATE, type SupplierVatTreatment } from "@/lib/fiscal-spain";
 import { amountToCents, centsToNumber, computeEngineDocument, legacyLineTaxes, roundHalfAwayFromZero } from "@/server/taxation/engine";
 
@@ -130,6 +131,9 @@ export const expenseInvoiceAiAnalysisSchema = z.object({
 export type ExpenseInvoiceAiAnalysis = z.infer<typeof expenseInvoiceAiAnalysisSchema>;
 
 export type ExpenseInvoiceAiDraft = {
+  /** Destinatario que figura en la factura («Facturar a», «Bill to»), para comprobar que es nuestra. */
+  customerName?: string;
+  customerTaxId?: string;
   supplierName?: string;
   supplierTaxId?: string;
   supplierEmail?: string;
@@ -453,7 +457,7 @@ function taxSummaryLines(analysis: ExpenseInvoiceAiAnalysis, retentionRate: numb
 
 export function toExpenseInvoiceAiDraft(
   analysis: ExpenseInvoiceAiAnalysis,
-  options: { ownTaxIds?: readonly (string | null | undefined)[] } = {},
+  options: { ownTaxIds?: readonly (string | null | undefined)[]; ownNames?: readonly (string | null | undefined)[] } = {},
 ): ExpenseInvoiceAiDraft {
   const fallbackUnitPrice = analysis.subtotal_amount ?? analysis.total_amount ?? 0;
   // El primer impuesto puede ser la retención: el tipo por defecto de las líneas sale del IVA (o IGIC/IPSI).
@@ -487,7 +491,11 @@ export function toExpenseInvoiceAiDraft(
   const isRectification = analysis.document_kind === "corrective_invoice" || negativeTotal;
   const operationDate = isoDateOrUndefined(analysis.invoice_operation_date);
   const hasSurcharge = Math.abs(analysis.surcharge_amount ?? 0) > 0 || analysis.taxes.some((tax) => tax.tax_type === "surcharge" && Math.abs(tax.tax_amount ?? 0) > 0);
+  const customerName = analysis.customer_name?.trim() || undefined;
+  const customerTaxId = cleanTaxId(analysis.customer_tax_id);
+  const recipient = checkInvoiceRecipient({ customerName, customerTaxId }, { taxIds: options.ownTaxIds ?? [], names: options.ownNames ?? [] });
   const extraWarnings = [
+    ...("warning" in recipient ? [recipient.warning] : []),
     ...(isRectification
       ? [negativeTotal
         ? "Bloqueo: el documento es un abono (importes en negativo). Se registrará como rectificativa: indica la factura que rectifica."
@@ -504,6 +512,8 @@ export function toExpenseInvoiceAiDraft(
   ];
 
   return {
+    ...(customerName ? { customerName } : {}),
+    ...(customerTaxId ? { customerTaxId } : {}),
     supplierName: analysis.supplier_name ?? undefined,
     supplierTaxId: supplier.taxId,
     supplierEmail: analysis.supplier_email ?? undefined,
@@ -569,6 +579,7 @@ export async function analyzeExpenseInvoiceWithOpenAI(input: {
   contentType: string;
   buffer: Buffer;
   ownTaxIds?: readonly (string | null | undefined)[];
+  ownNames?: readonly (string | null | undefined)[];
 }) {
   if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY no está configurada.");
 
@@ -607,7 +618,7 @@ export async function analyzeExpenseInvoiceWithOpenAI(input: {
   if (!response.output_parsed) throw new Error("OpenAI no devolvió un análisis estructurado.");
   return {
     analysis: response.output_parsed,
-    draft: toExpenseInvoiceAiDraft(response.output_parsed, { ownTaxIds: input.ownTaxIds }),
+    draft: toExpenseInvoiceAiDraft(response.output_parsed, { ownTaxIds: input.ownTaxIds, ownNames: input.ownNames }),
     model,
     // Tokens consumidos: se cobran en créditos según su coste real (src/lib/billing/catalog.ts).
     usage: {

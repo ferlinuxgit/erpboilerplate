@@ -358,6 +358,18 @@ describe("foreign suppliers without Spanish VAT", () => {
     expect(onlyOwn.warnings.join(" ")).toMatch(/es el de tu empresa/);
   });
 
+  it("comprueba que la factura va a nombre de la empresa", () => {
+    const own = { ownTaxIds: ["23052472D"], ownNames: ["Norpie"] };
+    const ours = toExpenseInvoiceAiDraft(falInvoice({ customer_name: "Fernando", customer_tax_id: "23052472D" }), own);
+    expect(ours).toMatchObject({ customerName: "Fernando", customerTaxId: "23052472D" });
+    expect(ours.warnings.join(" ")).not.toMatch(/va a nombre de/);
+    const other = toExpenseInvoiceAiDraft(falInvoice({ customer_name: "Otra Empresa SL", customer_tax_id: "B-12345674" }), own);
+    expect(other.warnings).toContainEqual(expect.stringMatching(/^Bloqueo: la factura va a nombre de «Otra Empresa SL» \(B12345674\)/));
+    expect(other.confidence).toBe("low");
+    const byName = toExpenseInvoiceAiDraft(falInvoice({ customer_name: "Otra Empresa SL", customer_tax_id: null }), own);
+    expect(byName.warnings).toContainEqual(expect.stringMatching(/^La factura va a nombre de «Otra Empresa SL»/));
+  });
+
   it("leaves the treatment alone when a foreign supplier does charge VAT", () => {
     const draft = toExpenseInvoiceAiDraft(falInvoice({ tax_amount: 10.5, total_amount: 60.5, taxes: [vat21(50)] }));
     expect(draft.vatTreatment).toBeUndefined();

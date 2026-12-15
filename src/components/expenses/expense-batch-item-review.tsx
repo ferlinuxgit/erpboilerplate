@@ -146,6 +146,7 @@ export function ExpenseBatchItemReview({
 
   const warnings = item.draft?.warnings ?? [];
   const hasBlocking = warnings.some(isBlockingWarning);
+  const inboxRepeat = item.duplicate.matches.find((match) => match.reason === "inbox");
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-window-shadow p-3 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -418,8 +419,9 @@ export function ExpenseBatchItemReview({
         ) : null}
         {item.duplicate.level !== "none" ? (
           <div className={cn("border px-3 py-2 text-xs", item.duplicate.level === "exact" ? "border-destructive bg-destructive/10 text-danger-text" : "border-warning bg-warning/10 text-warning-text")} role="status">
-            <p className="font-mono font-bold">{item.duplicate.level === "exact" ? "Esta factura ya está registrada" : "Hay otra factura del mismo proveedor, fecha e importe"}</p>
-            {item.duplicate.matches.map((match) => <a className="mt-1 block underline" href={`/expenses/${match.invoiceId}`} key={match.invoiceId} rel="noreferrer" target="_blank">Ver {match.number}</a>)}
+            <p className="font-mono font-bold">{item.duplicate.level === "exact" ? "Esta factura ya está registrada" : inboxRepeat ? "Esta factura ya está en la bandeja" : "Hay otra factura del mismo proveedor, fecha e importe"}</p>
+            {inboxRepeat ? <p className="mt-1">Llegó antes como «{inboxRepeat.number}». Descarta esta copia o confirma que es una factura distinta.</p> : null}
+            {item.duplicate.matches.filter((match) => match.reason !== "inbox").map((match) => <a className="mt-1 block underline" href={`/expenses/${match.invoiceId}`} key={match.invoiceId} rel="noreferrer" target="_blank">Ver {match.number}</a>)}
             {item.duplicate.level === "possible" ? (
               <label className="mt-2 flex items-center gap-2 font-mono font-bold" htmlFor={`ack-possible-${idBase}`}>
                 <input checked={item.acknowledgePossible} disabled={disabled} id={`ack-possible-${idBase}`} onChange={(event) => onPatch({ acknowledgePossible: event.target.checked })} type="checkbox" />

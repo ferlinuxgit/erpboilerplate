@@ -1161,7 +1161,8 @@ export async function createExpenseInvoice(input: CreateExpenseInvoiceInput) {
 
 export type ExpenseDuplicateAssessment = {
   level: "none" | "possible" | "exact";
-  matches: Array<{ invoiceId: string; number: string; reason: "file" | "supplier-number" | "date-total" }>;
+  /** «inbox»: repetida dentro de la bandeja; invoiceId es entonces el documento que llegó antes y number su archivo. */
+  matches: Array<{ invoiceId: string; number: string; reason: "file" | "supplier-number" | "date-total" | "inbox" }>;
 };
 
 export async function assessExpenseDuplicate(input: {

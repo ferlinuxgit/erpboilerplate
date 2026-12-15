@@ -1,8 +1,10 @@
-import { and, eq } from "drizzle-orm";
+import { createHash } from "node:crypto";
+
+import { and, eq, ne } from "drizzle-orm";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 
-import { expenseMailInbox, expenseOcrJob } from "@/db/schema";
+import { expenseMailInbox, expenseOcrJob, supplierInvoice } from "@/db/schema";
 import { db } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import { logger } from "@/lib/logger";
@@ -262,6 +264,7 @@ export async function importMailMessage(row: MailImportTarget, raw: Buffer): Pro
     content: attachment.content,
   })));
   let imported = 0;
+  let duplicates = 0;
   for (const attachment of accepted) {
     // Reintento tras un corte: el mismo adjunto del mismo correo no se importa dos veces.
     if (messageId) {
@@ -271,6 +274,13 @@ export async function importMailMessage(row: MailImportTarget, raw: Buffer): Pro
         .where(and(eq(expenseOcrJob.companyId, row.companyId), eq(expenseOcrJob.sourceMessageId, messageId), eq(expenseOcrJob.fileName, sanitizeFileName(attachment.fileName))))
         .limit(1);
       if (already) continue;
+    }
+    // La misma factura reenviada otra vez (o enviada a la vez por correo y subida a mano): si el
+    // archivo ya está en la bandeja o registrado, no se vuelve a meter ni a leer.
+    if (await isKnownExpenseDocument(row.companyId, attachment.content)) {
+      logger.info({ companyId: row.companyId, fileName: attachment.fileName }, "expense_mail_inbox.duplicate_skipped");
+      duplicates += 1;
+      continue;
     }
     try {
       await createExpenseOcrJob({
@@ -289,7 +299,22 @@ export async function importMailMessage(row: MailImportTarget, raw: Buffer): Pro
       logger.warn({ companyId: row.companyId, fileName: attachment.fileName, error: error instanceof Error ? error.message : String(error) }, "expense_mail_inbox.attachment_rejected");
     }
   }
-  return { imported, ignoredSender: false, skipped: skipped.length };
+  return { imported, ignoredSender: false, skipped: skipped.length + duplicates };
+}
+
+async function isKnownExpenseDocument(companyId: string, content: Buffer) {
+  const documentSha256 = createHash("sha256").update(content).digest("hex");
+  const [[inInbox], [registered]] = await Promise.all([
+    db.select({ id: expenseOcrJob.id })
+      .from(expenseOcrJob)
+      .where(and(eq(expenseOcrJob.companyId, companyId), eq(expenseOcrJob.documentSha256, documentSha256)))
+      .limit(1),
+    db.select({ id: supplierInvoice.id })
+      .from(supplierInvoice)
+      .where(and(eq(supplierInvoice.companyId, companyId), eq(supplierInvoice.documentSha256, documentSha256), ne(supplierInvoice.status, "VOID")))
+      .limit(1),
+  ]);
+  return Boolean(inInbox || registered);
 }
 
 /** Aviso para la pantalla cuando un extracto trae cuentas que no están dadas de alta en la empresa. */

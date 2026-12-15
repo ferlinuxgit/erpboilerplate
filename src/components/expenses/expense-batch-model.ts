@@ -24,7 +24,7 @@ export type BatchSupplier = {
 
 export type DuplicateAssessment = {
   level: "none" | "possible" | "exact";
-  matches: Array<{ invoiceId: string; number: string; reason: "file" | "supplier-number" | "date-total" }>;
+  matches: Array<{ invoiceId: string; number: string; reason: "file" | "supplier-number" | "date-total" | "inbox" }>;
 };
 
 export type OcrDraft = {

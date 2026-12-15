@@ -30,6 +30,9 @@ export type ExpenseOcrDraftLine = {
 };
 
 export type ExpenseOcrDraft = {
+  /** Destinatario de la factura según la lectura con IA (para comprobar que va a nombre de la empresa). */
+  customerName?: string;
+  customerTaxId?: string;
   supplierName?: string;
   supplierTaxId?: string;
   supplierEmail?: string;
@@ -225,8 +228,20 @@ function findPhone(text: string) {
 
 /** CIF/NIF de la propia empresa: en una factura recibida es el del destinatario, no el del proveedor. */
 export async function companyOwnTaxIds(companyId: string) {
-  const [owner] = await db.select({ vatNumber: company.vatNumber }).from(company).where(eq(company.id, companyId)).limit(1);
-  return owner?.vatNumber ? [owner.vatNumber] : [];
+  return (await companyOwnIdentity(companyId)).taxIds;
+}
+
+/** NIF y nombres (comercial y legal) de la empresa: para no tomarlos por el proveedor y comprobar el destinatario. */
+export async function companyOwnIdentity(companyId: string) {
+  const [owner] = await db
+    .select({ vatNumber: company.vatNumber, name: company.name, legalName: company.legalName })
+    .from(company)
+    .where(eq(company.id, companyId))
+    .limit(1);
+  return {
+    taxIds: owner?.vatNumber ? [owner.vatNumber] : [],
+    names: [owner?.name, owner?.legalName].filter((value): value is string => Boolean(value?.trim())),
+  };
 }
 
 export function parseExpenseOcrText(text: string, options: { ownTaxIds?: readonly (string | null | undefined)[] } = {}): ExpenseOcrDraft {
@@ -599,7 +614,7 @@ async function analyzeJobWithOpenAI(job: typeof expenseOcrJob.$inferSelect) {
     fileName: job.fileName,
     contentType: job.contentType,
     buffer,
-    ownTaxIds: await companyOwnTaxIds(job.companyId),
+    ...await companyOwnIdentity(job.companyId).then((own) => ({ ownTaxIds: own.taxIds, ownNames: own.names })),
   });
   const [updated] = await db
     .update(expenseOcrJob)
