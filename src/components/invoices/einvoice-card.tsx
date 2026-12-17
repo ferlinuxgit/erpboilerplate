@@ -3,7 +3,7 @@ import Link from "next/link";
 import { EInvoiceDownloadButton } from "@/components/invoices/einvoice-actions";
 import { EInvoiceFaceActions } from "@/components/invoices/einvoice-face-actions";
 import { EInvoiceStatusForm } from "@/components/invoices/einvoice-status-form";
-import { InlineAlert, PageSection } from "@/components/ui/page";
+import { InlineAlert } from "@/components/ui/page";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { Dir3Codes } from "@/server/einvoice/dir3";
@@ -59,11 +59,18 @@ export async function EInvoiceCard({ companyId, invoiceId, canManage }: { compan
   });
 
   return (
-    <PageSection
-      data-testid="einvoice-card"
-      description="Fichero estructurado de esta factura para presentarlo en FACe (Administraciones públicas) o entregarlo a otra empresa."
-      title="Factura electrónica"
-    >
+    // Plegada por defecto: de momento se usa poco y no debe empujar hacia abajo lo del día a día.
+    <details className="group overflow-clip rounded-surface border border-window-dark-shadow bg-card shadow-raised" data-testid="einvoice-card">
+      <summary className="flex cursor-pointer list-none flex-col gap-1 bg-window-panel px-2.5 py-1.5 group-open:border-b group-open:border-window-dark-shadow sm:flex-row sm:items-baseline sm:gap-2 [&::-webkit-details-marker]:hidden">
+        <h2 className="shrink-0 font-mono text-sm font-bold leading-snug">
+          <span aria-hidden="true" className="mr-1 inline-block transition-transform group-open:rotate-90">▸</span>
+          Factura electrónica
+        </h2>
+        <p className="min-w-0 max-w-5xl text-pretty text-xs leading-4 text-muted-foreground">
+          Fichero estructurado de esta factura para presentarlo en FACe (Administraciones públicas) o entregarlo a otra empresa.
+        </p>
+      </summary>
+      <div className="p-2.5">
       <div className="space-y-5 text-sm">
         {availability.facturae ? (
           <div className="space-y-2" data-testid="einvoice-facturae">
@@ -245,6 +252,7 @@ export async function EInvoiceCard({ companyId, invoiceId, canManage }: { compan
           </div>
         ) : null}
       </div>
-    </PageSection>
+      </div>
+    </details>
   );
 }

@@ -612,7 +612,6 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
       ) : null}
 
       {lifecycle === "ISSUED" ? <InvoiceVerifactuCard companyId={tenantContext.company.id} invoiceId={id} /> : null}
-      {lifecycle === "ISSUED" ? <EInvoiceCard canManage={canEditInvoice} companyId={tenantContext.company.id} invoiceId={id} /> : null}
 
       {lifecycle === "ISSUED" ? (
         <PageSection title="Envíos por email" description="Cada envío de la factura y cada recordatorio de cobro, con su resultado.">
@@ -636,6 +635,8 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           )}
         </PageSection>
       ) : null}
+
+      {lifecycle === "ISSUED" ? <EInvoiceCard canManage={canEditInvoice} companyId={tenantContext.company.id} invoiceId={id} /> : null}
     </PageShell>
   );
 }
