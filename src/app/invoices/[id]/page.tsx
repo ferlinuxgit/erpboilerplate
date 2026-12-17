@@ -47,8 +47,8 @@ import { nextReminderLevel } from "@/server/dunning/schedule";
 import { listInvoiceEmailLog, reminderStatsByInvoice } from "@/server/invoice-email/service";
 import { listPaymentMethodsForCollection } from "@/server/treasury/payment-methods";
 import { listInvoiceBankMovements } from "@/server/treasury/invoice-bank-movements";
-import { movementStatusKey, movementStatusLabels, movementStatusTone } from "@/components/treasury/movement-status";
-import { pendingMovementsHref } from "@/components/treasury/manual-reconcile-button";
+import { BankTransactionsList } from "@/components/treasury/bank-transactions-list";
+import { reconciliationForRows } from "@/server/treasury/movement-reconciliation";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   try {
@@ -184,6 +184,10 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const bankMovements = isIssuedInvoice && can(tenantContext.membership.role, "treasury.read")
     ? await listInvoiceBankMovements(tenantContext.company.id, data.id)
     : [];
+  const canWriteTreasury = can(tenantContext.membership.role, "treasury.write");
+  const bankReconciliation = bankMovements.length > 0
+    ? await reconciliationForRows(tenantContext.company.id, bankMovements, { canWrite: canWriteTreasury })
+    : null;
   const [emailLog, reminderStats] = lifecycle === "ISSUED"
     ? await Promise.all([listInvoiceEmailLog(tenantContext.company.id, data.id), reminderStatsByInvoice(tenantContext.company.id, [data.id])])
     : [[], new Map<string, { count: number; lastSentAt: Date | null }>()];
@@ -644,32 +648,15 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
       ) : null}
 
       {bankMovements.length > 0 ? (
-        <PageSection title="Movimientos bancarios" description="Movimientos del banco conciliados con los cobros de esta factura y, sin aplicar todavía, los pendientes que la conciliación propone para ella." data-testid="invoice-bank-movements">
-          <div className="divide-y border-y">
-            {bankMovements.map((movement) => {
-              const statusKey = movementStatusKey(movement.reconciliationStatus, movement.resolution);
-              return (
-                <div className="flex items-center justify-between gap-3 py-3 text-sm" key={movement.id}>
-                  <span className="min-w-0">
-                    <Link className="block truncate font-semibold text-primary hover:underline" href={`/treasury/bank-transactions/${movement.id}`}>{movement.description}</Link>
-                    <span className="text-xs text-muted-foreground">
-                      {formatDate(movement.postedAt)} · {movement.bankName}{movement.reference ? ` · Ref. ${movement.reference}` : ""}
-                    </span>
-                    {movement.proposal ? (
-                      <span className="block text-xs text-muted-foreground">
-                        Propuesta ({movement.proposal.confidence === "alta" ? "confianza alta" : "confianza media"}): {movement.proposal.title}.{" "}
-                        <Link className="font-semibold text-primary hover:underline" href={pendingMovementsHref({ q: movement.description })}>Revisar y conciliar</Link>
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <StatusBadge tone={movementStatusTone(statusKey)}>{movement.proposal ? "Pendiente · propuesto" : movementStatusLabels[statusKey]}</StatusBadge>
-                    <span className="font-mono font-semibold">{formatMoney(movement.amount, currencyCode)}</span>
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+        <PageSection title="Movimientos bancarios" description="Los movimientos del banco de esta factura, igual que en Tesorería: confirma o cambia la propuesta de los pendientes y revisa los ya conciliados." data-testid="invoice-bank-movements">
+          <BankTransactionsList
+            accounts={[]}
+            canManage={canWriteTreasury}
+            currencyCode={currencyCode}
+            hiddenFilters={["account", "reconciliation"]}
+            reconciliation={bankReconciliation ?? undefined}
+            rows={bankMovements}
+          />
         </PageSection>
       ) : null}
 

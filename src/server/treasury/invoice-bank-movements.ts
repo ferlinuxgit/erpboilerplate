@@ -13,7 +13,9 @@ export type InvoiceBankMovement = {
   amount: string;
   description: string;
   reference: string | null;
+  bankAccountId: string;
   bankName: string;
+  iban: string | null;
   reconciliationStatus: "PENDING" | "RECONCILED";
   resolution: string | null;
   /** Movimiento aún pendiente que la conciliación propone para esta factura (sin aplicar). */
@@ -43,7 +45,9 @@ export async function listInvoiceBankMovements(companyId: string, invoiceId: str
       amount: bankTransaction.amount,
       description: bankTransaction.description,
       reference: bankTransaction.reference,
+      bankAccountId: bankTransaction.bankAccountId,
       bankName: bankAccount.bankName,
+      iban: bankAccount.iban,
       reconciliationStatus: bankTransaction.reconciliationStatus,
       resolution: bankTransaction.resolution,
     })
@@ -87,7 +91,7 @@ async function listPendingProposals(companyId: string, invoiceId: string): Promi
   // Solo ingresos pendientes desde poco antes de la factura (un cobro no llega antes de emitirla):
   // la mesa de conciliación revisa como mucho unos cientos y no deben quedar fuera los recientes.
   const candidates = await db
-    .select({ id: bankTransaction.id })
+    .select({ id: bankTransaction.id, iban: bankAccount.iban })
     .from(bankTransaction)
     .innerJoin(bankAccount, eq(bankAccount.id, bankTransaction.bankAccountId))
     .where(and(
@@ -99,6 +103,7 @@ async function listPendingProposals(companyId: string, invoiceId: string): Promi
     .orderBy(asc(bankTransaction.postedAt))
     .limit(MAX_PENDING_CANDIDATES);
   if (candidates.length === 0) return [];
+  const ibanOf = new Map(candidates.map((row) => [row.id, row.iban]));
   const { movements } = await getReconciliationWorkbench(companyId, { transactionIds: candidates.map((row) => row.id), limit: candidates.length });
 
   const result: InvoiceBankMovement[] = [];
@@ -115,7 +120,9 @@ async function listPendingProposals(companyId: string, invoiceId: string): Promi
       amount: movement.amount.toFixed(2),
       description: movement.description,
       reference: movement.reference,
+      bankAccountId: movement.bankAccountId,
       bankName: movement.bankName,
+      iban: ibanOf.get(movement.id) ?? null,
       reconciliationStatus: "PENDING",
       resolution: null,
       proposal: { title: proposal.title, confidence: proposal.confidence },
