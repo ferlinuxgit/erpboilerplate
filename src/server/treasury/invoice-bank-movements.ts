@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, gt, gte, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, gte, inArray, isNull, or } from "drizzle-orm";
 
 import { bankAccount, bankTransaction, bankTransactionAllocation, customer, invoice, invoicePayment } from "@/db/schema";
 import { db } from "@/lib/db";
@@ -64,7 +64,11 @@ export async function listInvoiceBankMovements(companyId: string, invoiceId: str
             .where(and(
               eq(bankTransactionAllocation.bankTransactionId, bankTransaction.id),
               eq(bankTransactionAllocation.companyId, companyId),
-              or(inArray(bankTransactionAllocation.invoicePaymentId, applicationIds), inArray(bankTransactionAllocation.paymentId, paymentIds)),
+              or(
+                inArray(bankTransactionAllocation.invoicePaymentId, applicationIds),
+                // El cobro entero solo cuenta si la asignación no dice a qué factura va.
+                and(isNull(bankTransactionAllocation.invoicePaymentId), inArray(bankTransactionAllocation.paymentId, paymentIds)),
+              ),
             )),
         ),
       ),
@@ -77,8 +81,8 @@ export async function listInvoiceBankMovements(companyId: string, invoiceId: str
 }
 
 /**
- * Movimientos pendientes cuya propuesta de conciliación (la misma que se ve en Movimientos
- * bancarios) apunta a esta factura o a uno de sus cobros: así se pueden revisar desde la factura.
+ * Movimientos pendientes cuya propuesta principal de conciliación (la «Encontrada» que se ve en
+ * Movimientos bancarios) apunta a esta factura o a uno de sus cobros: así se pueden revisar desde la factura.
  * Solo se enseñan las que tienen algo más que el importe: confianza alta, un cobro ya registrado de
  * esta factura, o el concepto cita su número o el nombre del cliente. Si no, cualquier ingreso del
  * mismo importe de otro cliente aparecería aquí (en Tesorería sí se propone, pero junto al movimiento).
@@ -118,12 +122,14 @@ async function listPendingProposals(companyId: string, invoiceId: string): Promi
   for (const movement of movements) {
     const text = `${movement.description} ${movement.reference ?? ""}`;
     const citesInvoice = referenceStrength(target.number, text) > 0 || nameSimilarity(target.customerName, text) >= 0.5;
-    const proposal = movement.suggestions.find((suggestion) =>
-      suggestion.confidence !== "baja"
-      && suggestion.allocations.some((allocation) =>
-        (allocation.type === "CUSTOMER_INVOICE" && allocation.targetId === invoiceId && (citesInvoice || suggestion.confidence === "alta"))
-        || (allocation.type === "CUSTOMER_PAYMENT" && applicationIds.has(allocation.targetId))));
-    if (!proposal) continue;
+    // Solo la propuesta principal (la «Encontrada» de la tabla): si el movimiento apunta a otra
+    // factura, no es de esta aunque esta aparezca entre las otras posibilidades.
+    const [proposal] = movement.suggestions;
+    if (!proposal || proposal.confidence === "baja") continue;
+    const pointsHere = proposal.allocations.some((allocation) =>
+      (allocation.type === "CUSTOMER_INVOICE" && allocation.targetId === invoiceId && (citesInvoice || proposal.confidence === "alta"))
+      || (allocation.type === "CUSTOMER_PAYMENT" && applicationIds.has(allocation.targetId)));
+    if (!pointsHere) continue;
     result.push({
       id: movement.id,
       postedAt: movement.postedAt,
