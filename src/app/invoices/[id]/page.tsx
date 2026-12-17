@@ -48,6 +48,7 @@ import { listInvoiceEmailLog, reminderStatsByInvoice } from "@/server/invoice-em
 import { listPaymentMethodsForCollection } from "@/server/treasury/payment-methods";
 import { listInvoiceBankMovements } from "@/server/treasury/invoice-bank-movements";
 import { movementStatusKey, movementStatusLabels, movementStatusTone } from "@/components/treasury/movement-status";
+import { pendingMovementsHref } from "@/components/treasury/manual-reconcile-button";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   try {
@@ -643,7 +644,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
       ) : null}
 
       {bankMovements.length > 0 ? (
-        <PageSection title="Movimientos bancarios" description="Movimientos del banco conciliados con los cobros de esta factura." data-testid="invoice-bank-movements">
+        <PageSection title="Movimientos bancarios" description="Movimientos del banco conciliados con los cobros de esta factura y, sin aplicar todavía, los pendientes que la conciliación propone para ella." data-testid="invoice-bank-movements">
           <div className="divide-y border-y">
             {bankMovements.map((movement) => {
               const statusKey = movementStatusKey(movement.reconciliationStatus, movement.resolution);
@@ -654,9 +655,15 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                     <span className="text-xs text-muted-foreground">
                       {formatDate(movement.postedAt)} · {movement.bankName}{movement.reference ? ` · Ref. ${movement.reference}` : ""}
                     </span>
+                    {movement.proposal ? (
+                      <span className="block text-xs text-muted-foreground">
+                        Propuesta ({movement.proposal.confidence === "alta" ? "confianza alta" : "confianza media"}): {movement.proposal.title}.{" "}
+                        <Link className="font-semibold text-primary hover:underline" href={pendingMovementsHref({ q: movement.description })}>Revisar y conciliar</Link>
+                      </span>
+                    ) : null}
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
-                    <StatusBadge tone={movementStatusTone(statusKey)}>{movementStatusLabels[statusKey]}</StatusBadge>
+                    <StatusBadge tone={movementStatusTone(statusKey)}>{movement.proposal ? "Pendiente · propuesto" : movementStatusLabels[statusKey]}</StatusBadge>
                     <span className="font-mono font-semibold">{formatMoney(movement.amount, currencyCode)}</span>
                   </span>
                 </div>
