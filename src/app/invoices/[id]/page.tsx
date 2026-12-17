@@ -21,7 +21,7 @@ import { db } from "@/lib/db";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { calculateInvoiceTotals } from "@/lib/invoice-totals";
 import { paymentMethodTypeLabels, type PaymentMethodType } from "@/lib/payment-methods";
-import { canManageInvoices } from "@/lib/rbac";
+import { can, canManageInvoices } from "@/lib/rbac";
 import { invoicePaymentStatusLabels, invoicePaymentStatusTone, statusLabel } from "@/lib/status-labels";
 import {
   defaultSalesVatTreatment,
@@ -46,6 +46,8 @@ import { InvoiceEmailTimeline } from "@/components/invoice-email/invoice-email-t
 import { nextReminderLevel } from "@/server/dunning/schedule";
 import { listInvoiceEmailLog, reminderStatsByInvoice } from "@/server/invoice-email/service";
 import { listPaymentMethodsForCollection } from "@/server/treasury/payment-methods";
+import { listInvoiceBankMovements } from "@/server/treasury/invoice-bank-movements";
+import { movementStatusKey, movementStatusLabels, movementStatusTone } from "@/components/treasury/movement-status";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   try {
@@ -177,6 +179,10 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   ]);
   const canSubstitute = lifecycle === "ISSUED" && !isCreditNote && !isSubstitutive && documentClass === "SIMPLIFIED" && !substitutedBy && balance.creditedCents === 0;
   const legalMentions = legalMentionLines(data.legalMentions);
+  // Movimientos del banco conciliados con los cobros de esta factura (solo quien ve tesorería).
+  const bankMovements = isIssuedInvoice && can(tenantContext.membership.role, "treasury.read")
+    ? await listInvoiceBankMovements(tenantContext.company.id, data.id)
+    : [];
   const [emailLog, reminderStats] = lifecycle === "ISSUED"
     ? await Promise.all([listInvoiceEmailLog(tenantContext.company.id, data.id), reminderStatsByInvoice(tenantContext.company.id, [data.id])])
     : [[], new Map<string, { count: number; lastSentAt: Date | null }>()];
@@ -633,6 +639,30 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
               ))}
             </div>
           )}
+        </PageSection>
+      ) : null}
+
+      {bankMovements.length > 0 ? (
+        <PageSection title="Movimientos bancarios" description="Movimientos del banco conciliados con los cobros de esta factura." data-testid="invoice-bank-movements">
+          <div className="divide-y border-y">
+            {bankMovements.map((movement) => {
+              const statusKey = movementStatusKey(movement.reconciliationStatus, movement.resolution);
+              return (
+                <div className="flex items-center justify-between gap-3 py-3 text-sm" key={movement.id}>
+                  <span className="min-w-0">
+                    <Link className="block truncate font-semibold text-primary hover:underline" href={`/treasury/bank-transactions/${movement.id}`}>{movement.description}</Link>
+                    <span className="text-xs text-muted-foreground">
+                      {formatDate(movement.postedAt)} · {movement.bankName}{movement.reference ? ` · Ref. ${movement.reference}` : ""}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    <StatusBadge tone={movementStatusTone(statusKey)}>{movementStatusLabels[statusKey]}</StatusBadge>
+                    <span className="font-mono font-semibold">{formatMoney(movement.amount, currencyCode)}</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </PageSection>
       ) : null}
 
