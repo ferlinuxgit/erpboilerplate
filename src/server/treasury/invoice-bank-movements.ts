@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, exists, gt, gte, inArray, or } from "drizzle-orm";
 
-import { bankAccount, bankTransaction, bankTransactionAllocation, invoice, invoicePayment } from "@/db/schema";
+import { bankAccount, bankTransaction, bankTransactionAllocation, customer, invoice, invoicePayment } from "@/db/schema";
 import { db } from "@/lib/db";
+import { nameSimilarity, referenceStrength } from "@/server/treasury/matching";
 import { getReconciliationWorkbench } from "@/server/treasury/workbench";
 
 const PROPOSAL_DAYS_BEFORE = 7;
@@ -78,7 +79,9 @@ export async function listInvoiceBankMovements(companyId: string, invoiceId: str
 /**
  * Movimientos pendientes cuya propuesta de conciliación (la misma que se ve en Movimientos
  * bancarios) apunta a esta factura o a uno de sus cobros: así se pueden revisar desde la factura.
- * Se descartan las propuestas de confianza baja para no llenar la ficha de coincidencias dudosas.
+ * Solo se enseñan las que tienen algo más que el importe: confianza alta, un cobro ya registrado de
+ * esta factura, o el concepto cita su número o el nombre del cliente. Si no, cualquier ingreso del
+ * mismo importe de otro cliente aparecería aquí (en Tesorería sí se propone, pero junto al movimiento).
  */
 async function listPendingProposals(companyId: string, invoiceId: string): Promise<InvoiceBankMovement[]> {
   const applications = await db
@@ -86,7 +89,12 @@ async function listPendingProposals(companyId: string, invoiceId: string): Promi
     .from(invoicePayment)
     .where(and(eq(invoicePayment.companyId, companyId), eq(invoicePayment.invoiceId, invoiceId)));
   const applicationIds = new Set(applications.map((row) => row.id));
-  const [target] = await db.select({ issueDate: invoice.issueDate }).from(invoice).where(and(eq(invoice.companyId, companyId), eq(invoice.id, invoiceId))).limit(1);
+  const [target] = await db
+    .select({ issueDate: invoice.issueDate, number: invoice.number, customerName: customer.name })
+    .from(invoice)
+    .leftJoin(customer, eq(customer.id, invoice.customerId))
+    .where(and(eq(invoice.companyId, companyId), eq(invoice.id, invoiceId)))
+    .limit(1);
   if (!target) return [];
   // Solo ingresos pendientes desde poco antes de la factura (un cobro no llega antes de emitirla):
   // la mesa de conciliación revisa como mucho unos cientos y no deben quedar fuera los recientes.
@@ -108,10 +116,12 @@ async function listPendingProposals(companyId: string, invoiceId: string): Promi
 
   const result: InvoiceBankMovement[] = [];
   for (const movement of movements) {
+    const text = `${movement.description} ${movement.reference ?? ""}`;
+    const citesInvoice = referenceStrength(target.number, text) > 0 || nameSimilarity(target.customerName, text) >= 0.5;
     const proposal = movement.suggestions.find((suggestion) =>
       suggestion.confidence !== "baja"
       && suggestion.allocations.some((allocation) =>
-        (allocation.type === "CUSTOMER_INVOICE" && allocation.targetId === invoiceId)
+        (allocation.type === "CUSTOMER_INVOICE" && allocation.targetId === invoiceId && (citesInvoice || suggestion.confidence === "alta"))
         || (allocation.type === "CUSTOMER_PAYMENT" && applicationIds.has(allocation.targetId))));
     if (!proposal) continue;
     result.push({
